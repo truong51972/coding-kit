@@ -43,7 +43,10 @@ def test_stop_is_once_per_substantive_write_turn(tmp_path: Path) -> None:
                   tool_input={"file_path": "src/service.py"}) is None
     first = _event(root, home, "claude", "Stop")
     assert first["decision"] == "block"
-    assert "NO_CHANGE" in first["reason"]
+    assert first["reason"] == (
+        "Blocked by Context Management for REFLECT. "
+        "Follow the skill's references/reflect.md once, then finalize."
+    )
     assert _event(root, home, "claude", "Stop") is None
     assert _event(root, home, "claude", "Stop", stop_hook_active=True) is None
     # New user turn gets its own single bounded opportunity.
@@ -126,10 +129,13 @@ def test_codex_synthetic_continuation_does_not_rearm_guard(tmp_path: Path) -> No
     # Codex can surface the Stop reason as a synthetic prompt. It may carry
     # another turn ID; it must not be treated as a new user request.
     assert _event(root, home, "codex", "UserPromptSubmit", turn_id="turn-2",
-                  prompt=blocked["reason"]) is None
+                  prompt=f"Hook continuation: {blocked['reason']}") is None
     _event(root, home, "codex", "PostToolUse", turn_id="turn-2",
            tool_name="Edit",
            tool_input={"file_path": ".agents/contexts/project-baseline.md"})
+    # An eligible non-memory write must not re-arm the same continuation either.
+    _event(root, home, "codex", "PostToolUse", turn_id="turn-2",
+           tool_name="Edit", tool_input={"file_path": "src/worker.py"})
     assert _event(root, home, "codex", "Stop", turn_id="turn-2") is None
     _event(root, home, "codex", "UserPromptSubmit", turn_id="turn-3",
            prompt="Please implement another feature")
