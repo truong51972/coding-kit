@@ -67,8 +67,10 @@ loads project-local hooks only for trusted projects.
 
 ### Registering the hook after `npx skills`
 
-Installing with `npx skills` provides the skill files but does not necessarily
-register host runtime hooks. The commands below assume the conventional
+Installing with `npx skills` provides the skill files; it does not automatically
+run this installer or register these runtime hooks. Use an explicit chained
+command, setup task, or user-approved bootstrap. No skill startup should silently
+modify host settings or bypass hook trust. The commands below assume the conventional
 global `~/.agents/skills/` location; for a project-local or agent-specific
 installation, replace that prefix with the actual installed skill path.
 Run the helper from that directory. With no arguments it opens a small menu:
@@ -113,6 +115,31 @@ python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
 `context_provider.py` relative to itself, so it does not hard-code whether the
 skill was installed under `~/.agents/skills/`, `~/.codex/skills/`, or another
 location.
+
+For portable Codex project registration, opt in with:
+
+```sh
+python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
+  codex install --with-reflect --portable-project
+```
+
+Track the small `.agents/hooks/context_provider.py` launcher with the JSON
+when sharing the configuration. It resolves the project skill first and then
+`AGENTS_HOME` (or `~/.agents`) at runtime; run from the project root. Default
+installation remains a direct resolved script command. No inline shell branching
+is needed. Hook removal leaves the launcher in place; differing existing launcher
+contents are not overwritten.
+
+To combine installation and explicit activation (from the project root):
+
+```sh
+npx skills add truong51972/coding-kit --skill context-management -g -y && \
+  python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
+    codex install --with-reflect --portable-project
+```
+
+Adjust the skill path if installed elsewhere. Review and trust the resulting
+host hooks separately. Do not repeat registration on every agent startup.
 
 The operation is idempotent. It removes stale Context Management registrations,
 adds the current `SessionStart` and `SubagentStart` entries, and preserves
