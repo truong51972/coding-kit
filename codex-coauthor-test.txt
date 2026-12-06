@@ -1,0 +1,2 @@
+Disposable GitHub co-author attribution test.
+Created by ChatGPT to test the Codex co-author trailer; not a Codex CLI execution.
