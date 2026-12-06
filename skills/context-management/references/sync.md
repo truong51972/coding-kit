@@ -16,7 +16,8 @@ Sync changes to:
 - Architecture boundaries.
 - Component ownership.
 - Source-of-truth locations.
-- Stable repository workflows.
+- Stable repository workflows; use optional `workflows/` shards for procedures
+  with a distinct activation boundary (see [workflows.md](workflows.md)).
 - Stable conventions.
 - Reusable quality guardrails.
 - Durable invariants.

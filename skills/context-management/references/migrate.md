@@ -49,6 +49,9 @@ The current target keeps:
 4. **Move durable knowledge** into the smallest appropriate shard. Prefer an
    existing shard; create or split one only when targeted lazy loading becomes
    materially better.
+   Where useful, group existing task-specific procedures under `workflows/`
+   using [workflows.md](workflows.md); preserve activation and safety boundaries
+   and repair links. Do not mandate the folder for projects without a use case.
 5. **Discard only verified noise** such as stale history, duplicated source-owned
    detail, or facts disproved by authoritative source. Never discard unresolved
    information merely to match the new template.

@@ -30,6 +30,15 @@ context. When two source artifacts disagree, resolve authority from explicit
 ownership and priority rules before deciding what context is stale; do not let
 recency alone choose the winner.
 
+## Workflow context (on demand)
+
+Use optional `.agents/contexts/workflows/` shards for stable, task-specific
+repository procedures that should not be loaded during ordinary work. Register
+the folder with a concise activation hint in the Context Index; select a single
+matching workflow by filename. Read [workflows.md](references/workflows.md)
+when creating, migrating, or maintaining workflow shards. A workflow is not
+a new host skill or permission grant.
+
 ## Experience memory (on demand)
 
 For debugging, repeated errors, previously failed approaches, or explicit

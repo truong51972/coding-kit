@@ -50,6 +50,8 @@ trivial tasks that do not need repository knowledge.
    Never read all files from a folder just to discover what is available.
    Load shards individually; do not preload a multi-shard bundle merely because
    the task matches a broad category.
+   For an indexed `workflows/` folder, choose a procedure only if its activation
+   conditions match the task; loading a procedure does not grant authorization.
 4. Read `source-priority.md` only when the task involves source ownership,
    canonical read order, resolving conflicting documentation, or
    detecting/repairing context drift.
