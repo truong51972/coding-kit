@@ -18,8 +18,6 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 PROVIDER = ROOT / "hooks" / "context_provider.py"
-LAUNCHER = ROOT / "hooks" / "project_launcher.py"
-PORTABLE_PATH = Path(".agents/hooks/context_provider.py")
 CLAUDE_CODEX = ROOT / "hooks" / "claude-codex-hooks.json"
 CLAUDE_FAILURE_GUARD = ROOT / "hooks" / "claude-failure-guard-hooks.json"
 REFLECT_TEMPLATES = {
@@ -128,9 +126,7 @@ def _write_json(path: Path, value: dict[str, Any]) -> None:
     _write(path, json.dumps(value, indent=2, ensure_ascii=False) + "\n")
 
 
-def _command(host: str, portable: bool = False) -> str:
-    if portable:
-        return f"python3 {PORTABLE_PATH.as_posix()} --host {host}"
+def _command(host: str) -> str:
     if not PROVIDER.is_file():
         raise HookError(f"provider missing: {PROVIDER}; reinstall/update the skill")
     args = [sys.executable, str(PROVIDER.resolve()), "--host", host]
@@ -186,13 +182,12 @@ def _strip_event_hooks(config: dict[str, Any], host: str) -> tuple[dict[str, Any
     return updated, removed
 
 
-def _event_template(provider: str, with_failure_guard: bool = False,
-                    with_reflect: bool = False, portable: bool = False) -> dict[str, list[Any]]:
+def _event_template(provider: str, with_failure_guard: bool = False) -> dict[str, list[Any]]:
     template = _load_template(CLAUDE_CODEX)
     hooks = copy.deepcopy(template.get("hooks"))
     if not isinstance(hooks, dict):
         raise HookError("Claude/Codex template has no hooks object")
-    command = _command("claude-codex", portable)
+    command = _command("claude-codex")
     replaced = 0
     for groups in hooks.values():
         for group in groups if isinstance(groups, list) else []:
@@ -215,20 +210,19 @@ def _event_template(provider: str, with_failure_guard: bool = False,
                         raise HookError("unexpected failure guard handler")
                     handler["command"] = command
             hooks.setdefault(event, []).extend(copy.deepcopy(groups))
-    if with_reflect:
-        reflect = _load_template(REFLECT_TEMPLATES[provider]).get("hooks")
-        if not isinstance(reflect, dict):
-            raise HookError("missing reflection hook template")
-        command = _command(provider + "-reflect", portable)
-        for event, groups in reflect.items():
-            if event not in ("PostToolUse", "PostToolUseFailure", "Stop", "PreCompact", "UserPromptSubmit") or not isinstance(groups, list):
-                raise HookError("invalid reflection hook events")
-            for group in groups:
-                for handler in group.get("hooks", []):
-                    if not _is_managed(handler, provider + "-reflect"):
-                        raise HookError("unexpected reflection handler")
-                    handler["command"] = command
-            hooks.setdefault(event, []).extend(copy.deepcopy(groups))
+    reflect = _load_template(REFLECT_TEMPLATES[provider]).get("hooks")
+    if not isinstance(reflect, dict):
+        raise HookError("missing reflection hook template")
+    command = _command(provider + "-reflect")
+    for event, groups in reflect.items():
+        if event not in ("PostToolUse", "PostToolUseFailure", "Stop", "PreCompact", "UserPromptSubmit") or not isinstance(groups, list):
+            raise HookError("invalid reflection hook events")
+        for group in groups:
+            for handler in group.get("hooks", []):
+                if not _is_managed(handler, provider + "-reflect"):
+                    raise HookError("unexpected reflection handler")
+                handler["command"] = command
+        hooks.setdefault(event, []).extend(copy.deepcopy(groups))
     return hooks
 
 
@@ -263,29 +257,17 @@ def _strip_old_experience_hooks(config: dict[str, Any]) -> dict[str, Any]:
     return config
 
 
-def _event_install(target: Path, provider: str, with_failure_guard: bool = False,
-                   with_reflect: bool = False, portable: bool = False) -> int:
+def _event_install(target: Path, provider: str, with_failure_guard: bool = False) -> int:
     try:
         current = _load_json(target)
         updated, removed = _strip_event_hooks(current, "claude-codex")
         updated, refl_removed = _strip_event_hooks(updated, provider + "-reflect")
         removed += refl_removed
         updated = _strip_old_experience_hooks(updated)
-        desired = _event_template(provider, with_failure_guard, with_reflect, portable)
+        desired = _event_template(provider, with_failure_guard)
         hooks = updated.setdefault("hooks", {})
         if not isinstance(hooks, dict):
             raise HookError("existing 'hooks' field must be an object")
-        if portable:
-            launcher = target.parent.parent / PORTABLE_PATH
-            content = LAUNCHER.read_text(encoding="utf-8")
-            if launcher.exists() and launcher.read_text(encoding="utf-8") != content:
-                raise HookError(f"refusing to overwrite differing launcher: {launcher}")
-            if not launcher.exists():
-                _write(launcher, content)
-            for groups in desired.values():
-                for group in groups:
-                    for handler in group.get("hooks", []):
-                        handler["commandWindows"] = handler["command"].replace("python3 ", "python ", 1)
         for event, groups in desired.items():
             hooks.setdefault(event, []).extend(copy.deepcopy(groups))
         _write_json(target, updated)
@@ -315,15 +297,6 @@ def _event_status(target: Path, provider: str) -> int:
         if not PROVIDER.is_file():
             print(f"broken: provider missing: {PROVIDER}")
             return 2
-        managed_commands = [handler.get("command", "")
-                            for groups in config.get("hooks", {}).values()
-                            for group in groups if isinstance(group, dict)
-                            for handler in group.get("hooks", [])
-                            if any(_is_managed(handler, role) for role in ("claude-codex", provider + "-reflect"))]
-        if any(PORTABLE_PATH.as_posix() in c for c in managed_commands):
-            if not (target.parent.parent / PORTABLE_PATH).is_file():
-                print("broken: project launcher missing")
-                return 2
         reflect_events = {
             event
             for event, groups in config.get("hooks", {}).items()
@@ -339,7 +312,7 @@ def _event_status(target: Path, provider: str) -> int:
         reflect_state = "registered" if expected.issubset(reflect_events) else "not registered"
         print(f"registered: Context Management hooks in {target}")
         print(f"reflection: {reflect_state} (runtime execution NOT verified)")
-        return 0
+        return 0 if expected.issubset(reflect_events) else 1
     print(f"{'partial' if events else 'not installed'}: Context Management hooks in {target}")
     return 1
 
@@ -617,10 +590,10 @@ def _interactive() -> tuple[str, str, str, int | None]:
 
 
 def _run(provider: str, operation: str, target: Path, major: int | None = None,
-         with_failure_guard: bool = False, with_reflect: bool = False, portable: bool = False) -> int:
+         with_failure_guard: bool = False) -> int:
     if provider in ("codex", "claude"):
         if operation == "install":
-            return _event_install(target, provider, with_failure_guard, with_reflect, portable)
+            return _event_install(target, provider, with_failure_guard)
         return {"status": _event_status, "remove": _event_remove}[operation](target, provider)
     if provider == "antigravity":
         return _antigravity_run(operation, target)
@@ -649,9 +622,7 @@ def main() -> int:
     parser.add_argument("--with-failure-guard", action="store_true",
                         help="opt in to Claude Bash post-tool loop detection")
     parser.add_argument("--with-reflect", action="store_true",
-                        help="install bounded opt-in REFLECT hooks for Codex/Claude")
-    parser.add_argument("--portable-project", action="store_true",
-                        help="install a repository-relative launcher for Codex project hooks")
+                        help=argparse.SUPPRESS)
     args = parser.parse_args()
     if args.with_failure_guard and (args.provider != "claude" or args.operation != "install"):
         parser.error("--with-failure-guard only supports 'claude install'")
@@ -659,8 +630,6 @@ def main() -> int:
         parser.error("--with-reflect only supports 'codex install' or 'claude install'")
 
     scope = _scope(args.scope)
-    if args.portable_project and (args.provider != "codex" or args.operation != "install" or scope != "project"):
-        parser.error("--portable-project requires codex install --scope project")
     if args.codex_home and (args.provider != "codex" or scope == "project"):
         parser.error("--codex-home is only valid for Codex local/global scope")
     target = _target(
@@ -670,8 +639,7 @@ def main() -> int:
         codex_home=args.codex_home,
     )
     return _run(args.provider, args.operation, target, args.opencode_major,
-                with_failure_guard=args.with_failure_guard, with_reflect=args.with_reflect,
-                portable=args.portable_project)
+                with_failure_guard=args.with_failure_guard)
 
 
 if __name__ == "__main__":

@@ -77,7 +77,7 @@ Host lifecycle hooks may re-surface Context Management routing at session start,
 subagent start, and compaction boundaries. They are context providers/injectors,
 not a second lifecycle engine: a hook firing does not mean `understand`, semantic
 audit, REFLECT, `sync`, or maintenance has run, and existing hooks must not
-mutate durable context. Opt-in REFLECT hooks are available for Claude Code/Codex and in-context
+mutate durable context. Default REFLECT hooks are registered by the explicit installer for Claude Code/Codex; in-context
 reminders for OpenCode. They require host-specific validation and bounded
 execution; neither `Stop` nor pre-compaction implies persistence happened.
 
@@ -86,7 +86,7 @@ block and lazy-load only the shard needed next rather than injecting full shards
 An optional Claude Code **post-tool** guard can suggest a strategy change after
 repeated failures, but never edits experiences or blocks execution. It is
 *not* automatically available in Codex/T3 without a verified event contract.
-See [hooks.md](references/hooks.md) for host compatibility and opt-in setup.
+See [hooks.md](references/hooks.md) for host compatibility and setup.
 
 ## Lifecycle
 
@@ -195,12 +195,12 @@ stale shard. All JSON output must retain
 ```bash
 python3 /path/to/context-management/scripts/assumption_ops.py --repo . init
 python3 /path/to/context-management/scripts/assumption_ops.py --repo . lint
-python3 /path/to/context-management/scripts/hook_ops.py codex install --with-reflect
-python3 /path/to/context-management/scripts/hook_ops.py claude install --with-reflect
+python3 /path/to/context-management/scripts/hook_ops.py codex install
+python3 /path/to/context-management/scripts/hook_ops.py claude install
 ```
 
 The assumption ledger is **opt-in**, not part of `context_ops.py init`.
-The REFLECT host hooks are also opt-in for Claude/Codex. Hook registration
+Hook installation is explicit and includes REFLECT by default for Claude/Codex. Hook registration
 does not prove the runtime executed them; see [hooks.md](references/hooks.md).
 
 ## Experience CLI
