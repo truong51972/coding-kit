@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded, opt-in REFLECT signals for Claude Code / Codex hook adapters.
+"""Bounded REFLECT signals for Claude Code / Codex hook adapters.
 
 Never reads transcript text, calls an LLM, or mutates repository memory.
 The host-specific provider is responsible for formatting hook output.

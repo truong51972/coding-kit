@@ -3,7 +3,7 @@
 Hooks are an optional runtime adapter for Context Management. They reduce the
 chance that an agent forgets startup context, loses routing after compaction, or
 starts a subagent without the repository context contract. REFLECT is a separate
-agent reasoning procedure: see [reflect.md](reflect.md). The Codex/Claude adapters now offer **opt-in**, once-per-turn Stop reflection
+agent reasoning procedure: see [reflect.md](reflect.md). The Codex/Claude adapters now offer once-per-turn Stop reflection enabled by default when explicitly installed
 continuation after observed substantive activity or failure. This remains a semantic *request* to
 the agent, not proof that SYNC, CAPTURE, or TRACK_ASSUMPTION occurred.
 
@@ -15,9 +15,9 @@ Hooks do **not** replace the lifecycle in `SKILL.md`:
 - `sync` and maintenance decide whether durable context must change.
 
 A hook must never claim that audit, REFLECT or sync happened, and current
-routing hooks must never mutate `.agents/contexts/` automatically. A future
-stop/idle hook must be opt-in, per-host tested, bounded against recursion and
-silent on read-only/no-change turns; pre-compaction is not guaranteed to allow
+routing hooks must never mutate `.agents/contexts/` automatically. Stop/idle
+hooks must be per-host tested, bounded against recursion, and respect read-only
+intent; pre-compaction is not guaranteed to allow
 normal tool-driven persistence.
 
 ## Delivery contract
@@ -116,39 +116,25 @@ python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
 skill was installed under `~/.agents/skills/`, `~/.codex/skills/`, or another
 location.
 
-For portable Codex project registration, opt in with:
-
-```sh
-python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
-  codex install --with-reflect --portable-project
-```
-
-Track the small `.agents/hooks/context_provider.py` launcher with the JSON
-when sharing the configuration. It resolves the project skill first and then
-`AGENTS_HOME` (or `~/.agents`) at runtime; run from the project root. Default
-installation remains a direct resolved script command. No inline shell branching
-is needed. Hook removal leaves the launcher in place; differing existing launcher
-contents are not overwritten.
-
 To combine installation and explicit activation (from the project root):
 
 ```sh
 npx skills add truong51972/coding-kit --skill context-management -g -y && \
   python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
-    codex install --with-reflect --portable-project
+    codex install
 ```
 
 Adjust the skill path if installed elsewhere. Review and trust the resulting
 host hooks separately. Do not repeat registration on every agent startup.
 
 The operation is idempotent. It removes stale Context Management registrations,
-adds the current `SessionStart` and `SubagentStart` entries, and preserves
+adds the continuity and REFLECT entries, and preserves
 unrelated hook events, handlers, and top-level JSON fields. Invalid existing JSON
 fails without rewriting the file.
 
-`status` returns success only when both required Context Management event hooks
-are present. `remove` deletes only command handlers that point to the Context
-Management provider with `--host claude-codex`; unrelated hooks remain intact.
+`status` returns success only when the required continuity and REFLECT events
+are registered. `remove` deletes only managed Context Management command
+handlers; unrelated hooks remain intact.
 
 Hook registration does not bypass Codex hook trust or managed-policy controls.
 Review/trust the installed hook when Codex asks. The helper also does not modify
@@ -189,14 +175,14 @@ python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
   claude install --with-failure-guard
 ```
 
-This installs the usual session/subagent hooks **plus** a Claude-only post-tool
-observer; no second SessionStart handler and no experience files injected.
-Without the flag, installation remains the former two-event setup. The helper
+This installs the default continuity and REFLECT hooks **plus** a Claude-only
+post-tool loop observer; no second SessionStart handler and no experience files
+injected. Without the flag, only the separate failure-loop observer is omitted. The helper
 removes stale handlers that point to the **old** standalone
 `skills/experiences/hooks/experience_provider.py` when reinstalling; it keeps
 unrelated hooks untouched. Review host-specific support before adding this
 hook to Codex/T3; it is **not enabled** for them by default. Reinstalling
-without the flag removes the extra managed post-tool hooks.
+without the flag removes the separate failure-loop observer, not REFLECT.
 
 The optional guard only emits a non-blocking suggestion after repeated errors;
 it does not capture, edit or delete lessons. State is local to the session and
@@ -267,16 +253,15 @@ plugin contract when upgrading across those major APIs.
 
 ## Proactive REFLECT adapters
 
-The standard installer remains a low-overhead continuity-only setup. Opt in to
-`Stop` reflection for Claude Code or Codex after confirming the host accepts
-the documented events:
+The standard installer registers continuity and bounded `Stop` reflection for
+Claude Code and Codex. No extra flag or project launcher is required:
 
 ```sh
 python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
-  codex install --with-reflect
+  codex install
 python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
-  claude install --with-reflect
-# Claude Code can combine --with-reflect and --with-failure-guard
+  claude install
+# Claude Code can also enable --with-failure-guard
 ```
 
 These adapters register `UserPromptSubmit` (reset per-turn state and
@@ -305,13 +290,12 @@ or second Experience Stop handler is installed.
 Claude's pre-compaction adapter emits summary instructions for pending
 knowledge candidate pointers; Codex PreCompact is intentionally not used as
 a persistence opportunity. No host hook guarantees reflection after a crash,
-interrupt, permission rejection, or unobserved external write. Keep hooks
-opt-in until exercised against the installed host version.
+interrupt, permission rejection, or unobserved external write. Verify hook behavior against the installed host version.
 
 `status` reports registration, **not** proof of observed execution. Run
 `remove` to remove managed hooks while preserving unrelated handlers.
-A subsequent `install` without `--with-reflect` removes the optional
-reflection handlers.
+Reinstall to reconcile existing continuity-only or previous launcher-based
+registrations with the current default. An existing launcher file is not deleted.
 
 OpenCode V1/V2 use their existing plugins. Both adapters now inject a small
 REFLECT reminder into the **next available model context** after an observed
@@ -321,19 +305,18 @@ APIs differ; match the installed major version and verify locally. No generic
 T3-specific completion hook contract has been established. Execution
 checkpoints and retries remain the host/project's responsibility.
 
-## Host smoke-test checklist (manual, opt-in)
+## Host smoke-test checklist (manual)
 
 CI validates Python hook state transitions and representative Codex/Claude
 event payloads, plus OpenCode TypeScript parsing. It does **not** start a real
-host process or prove the host delivered these events. Before rolling out
-`--with-reflect`, test the installed host version in a disposable repository
+host process or prove the host delivered these events. Before rolling out the hooks, test the installed host version in a disposable repository
 with a valid Context Management managed block in `AGENTS.md`:
 
 1. **Register and restart:** install the matching host adapter, run
    `hook_ops.py <host> status`, then restart the host so it reads the
    updated config. Status must say reflection **registered**, not executed.
-2. **Read-only turn:** ask for a code review without edits. Confirm there is
-   no Stop continuation and no new durable memory.
+2. **Read-only turn:** ask for a code review without edits. Confirm no new durable memory; a review with sufficient activity may receive
+   one bounded REFLECT continuation.
 3. **Source edit:** make one edit through a supported tool. Confirm exactly
    one bounded Stop REFLECT continuation; a repeated Stop must not loop.
 4. **Mixed source/memory sequence:** edit source, write a context shard,

@@ -77,6 +77,9 @@ def test_default_scope_installs_codex_project_hook(tmp_path: Path) -> None:
     managed = [c for c in _commands(config) if "--host claude-codex" in c]
     assert len(managed) == 2
     assert str(PROVIDER.resolve()) in managed[0]
+    reflect = [c for c in _commands(config) if "--host codex-reflect" in c]
+    assert len(reflect) == 3 and all(str(PROVIDER.resolve()) in c for c in reflect)
+    assert not (repo / ".agents/hooks/context_provider.py").exists()
 
 
 def test_global_alias_still_uses_codex_home(tmp_path: Path) -> None:
@@ -94,6 +97,7 @@ def test_global_alias_still_uses_codex_home(tmp_path: Path) -> None:
 
     assert result.returncode == 0, result.stderr
     assert (home / "hooks.json").exists()
+    assert "Stop" in json.loads((home / "hooks.json").read_text())["hooks"]
     assert not (repo / ".codex" / "hooks.json").exists()
 
 
@@ -218,6 +222,7 @@ def test_tui_orders_scope_then_detected_provider_then_action(tmp_path: Path) -> 
     assert any("Codex" in row and "detected" in row and "recommended" in row
                for row in result.stdout.splitlines())
     assert (repo / ".codex" / "hooks.json").exists()
+    assert "Stop" in json.loads((repo / ".codex" / "hooks.json").read_text())["hooks"]
 
 
 def test_invalid_existing_json_fails_without_rewrite(tmp_path: Path) -> None:
@@ -289,7 +294,10 @@ def test_claude_failure_guard_opt_in_and_legacy_hook_cleanup(tmp_path: Path) -> 
     assert "echo unrelated" in target.read_text()
     assert _run("claude", "install", cwd=repo).returncode == 0
     data = json.loads(target.read_text())
-    assert "PostToolUseFailure" not in data["hooks"]
+    failure_handlers = [handler["command"] for group in data["hooks"]["PostToolUseFailure"]
+                        for handler in group["hooks"]]
+    assert any("--host claude-reflect" in c for c in failure_handlers)
+    assert not any("--host claude-codex" in c for c in failure_handlers)
     assert "echo unrelated" in target.read_text()
     assert _run("claude", "status", cwd=repo).returncode == 0
     assert _run("codex", "install", cwd=repo, with_failure_guard=True).returncode != 0

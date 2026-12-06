@@ -79,12 +79,12 @@ python3 ~/.agents/skills/context-management/scripts/experience_ops.py lint
 
 The optional Claude Code post-tool failure guard only *advises* after repeated matching failures; it never blocks commands or automatically captures experiences. Enable it explicitly with `hook_ops.py claude install --with-failure-guard`. For applicability, source authority, and host support, see [experience guidance](skills/context-management/references/experiences.md) and [hook setup](skills/context-management/references/hooks.md).
 
-To opt in to Stop-based REFLECT after installing the skill, register the host's
+To register continuity and default Stop-based REFLECT after installing the skill, register the host's
 adapter (this is deliberately not enabled automatically):
 
 ```sh
-python3 ~/.agents/skills/context-management/scripts/hook_ops.py codex install --with-reflect
-python3 ~/.agents/skills/context-management/scripts/hook_ops.py claude install --with-reflect
+python3 ~/.agents/skills/context-management/scripts/hook_ops.py codex install
+python3 ~/.agents/skills/context-management/scripts/hook_ops.py claude install
 ```
 
 For optional cross-task assumption tracking, initialize a Markdown ledger

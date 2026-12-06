@@ -99,9 +99,9 @@ writes or material uncertainties. Static lint is never semantic proof.
 
 ## Host hooks
 
-Bootstrap/compaction hooks restore routing. Optional Codex/Claude Stop
-adapters can request **one** REFLECT continuation when a write/edit tool was
-observed, and OpenCode V1/V2 can insert a reminder into the next model
+Bootstrap/compaction hooks restore routing. Installed Codex/Claude Stop
+adapters can request **one** REFLECT continuation after eligible tool activity
+or failure, and OpenCode V1/V2 can insert a reminder into the next model
 context after such a tool call. These are **eligibility signals** only;
 neither guarantees a durable write, captures purely conversational decisions,
 or reads the transcript for heuristic mining. Pre-compaction guidance preserves
