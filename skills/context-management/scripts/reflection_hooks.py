@@ -19,14 +19,9 @@ from typing import Any
 ACTIVITY_THRESHOLD = 2
 WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"})
 MEMORY_SEGMENTS = (".agents/contexts/", ".agents/experiences/", ".agents/assumptions/")
+REASON_PREFIX = "Blocked by Context Management for REFLECT."
 REASON = (
-    "Run one bounded Context Management REFLECT before finalizing. Inspect only "
-    "material current facts, adopted workflows, failed approaches, verified root causes, "
-    "validated reusable resolutions and consequential assumptions from this turn. "
-    "Deduplicate against relevant owners and verify evidence/applicability; "
-    "respect the original request's read-only constraints. Use SYNC, verified "
-    "CAPTURE, or TRACK_ASSUMPTION only when justified. NO_CHANGE is valid and "
-    "must not create files. Do not repeat reflection after this continuation."
+    REASON_PREFIX + " Follow the skill's references/reflect.md once, then finalize."
 )
 PROMPT_REMINDER = (
     "Context Management: after substantive work, run a bounded REFLECT on "
@@ -163,7 +158,7 @@ def _handle(path: Path, payload: dict[str, Any], host: str) -> dict[str, Any] | 
         # It must NOT reset the guard; otherwise reflection writes could trigger
         # a second continuation in the same logical turn.
         prompt = payload.get("prompt")
-        if isinstance(prompt, str) and REASON[:55] in prompt:
+        if isinstance(prompt, str) and REASON_PREFIX in prompt:
             if current.get("requested"):
                 _save(path, {"pending": False, "requested": True,
                              "turn": turn or current.get("turn")})
