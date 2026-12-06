@@ -2,7 +2,7 @@
 
 Context Management owns the *routing* of two independent domains:
 
-- **Contexts** in `.agents/contexts/*.md`: present-state repository facts,
+- **Contexts** in `.agents/contexts/*.md`: present-state repository facts, conventions, and adopted procedures,
   tracked through the managed AGENTS.md Context Index.
 - **Experiences** in `.agents/experiences/*.md`: previously observed
   failures/solutions, loaded through a lightweight file catalog.
@@ -71,6 +71,15 @@ python3 /path/to/context-management/scripts/experience_ops.py retire pytest-wron
 Retirement hides a lesson from active lookup while preserving provenance; source
 drift or contradictory evidence requires review and potential retirement, not
 blind re-application. Do not automatically generate lessons from tool hooks.
+
+## Relationship to workflows
+
+A verified lesson can inform a repository procedure only after current
+applicability and adoption authority are established. Keep the lesson in the
+experience catalog; use scoped SYNC for the actionable current procedure, not
+CAPTURE for instructions or policy. Avoid copying the full lesson into context.
+See [workflows.md](workflows.md) for the promotion boundary. Do not move lessons
+into `.agents/contexts/` or register them in the Context Index.
 
 ## Failure-loop guard (optional, independent runtime signal)
 

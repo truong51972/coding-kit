@@ -33,6 +33,13 @@ their designated task/ledger owner, not by bulk-copying them into durable
 contexts. Unresolved operational holds are not assumptions and must remain in
 their project-owned register. Do not sweep all assumptions on every task.
 
+## Workflow maintenance
+
+Review adopted procedures for applicability, overlapping scope and conflicting
+instructions. Merge or update the current owner when useful; preserve distinct
+activation boundaries. Do not turn historical lessons into mandatory procedures
+without verified applicability and adoption. See [workflows.md](workflows.md).
+
 ## Experience maintenance is separate
 
 For obsolete, duplicate, or no-longer-applicable lessons, use the experience

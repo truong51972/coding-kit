@@ -46,7 +46,8 @@ Look for:
   a folder for a task category.
 - Local Markdown links that do not resolve from their containing context file.
 - Generic sandbox, network, or untracked-file agent rules that are not repo facts.
-- Cross-shard overlap.
+- Cross-shard overlap, including workflows that duplicate conventions or other
+  procedures; distinguish complementary scopes from conflicting instructions.
 - Facts stored in the wrong shard.
 - Stale assumptions.
 - Missing durable constraints that future tasks need.

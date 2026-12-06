@@ -14,8 +14,12 @@ clean breaks, release preparation, or specialized operational reviews.
   also valid if it improves discoverability; avoid unnecessary duplicate routes.
 - Do not create empty folders or generic procedures for hypothetical tasks.
   No change to the starter template, hook behavior, or CLI is required.
-- Select by task and filename; load only the matching shard when needed.
-  Do not load every workflow at startup or after compaction.
+- Select by task and filename; load each applicable shard individually when
+  needed. Complementary procedures may compose (for example, issue-driven
+  work and an authorized clean break). Do not preload bundles or load every
+  workflow at startup or after compaction. Resolve overlap by scope and
+  authoritative ownership; surface material conflicts rather than inventing
+  precedence.
 
 ## Workflow shape
 
@@ -31,6 +35,23 @@ A workflow is a procedure, not a fact store, execution log, task scheduler,
 experience lesson, separate skill, or authorization mechanism. Keep durable
 architecture and conventions with their existing owners. Record verified
 historical lessons in the experience catalog, not the workflow.
+
+## Relationship to experiences
+
+Workflows are a subtype of current context, not a third storage domain.
+Keep verified historical lessons under `.agents/experiences/` (or the existing
+personal notebook), with their independent catalog, applicability and retirement
+rules. A workflow may be informed by a lesson, but the lesson remains evidence,
+not an instruction.
+
+During REFLECT, consider promotion only when the lesson is verified, its current
+applicability is checked, and the procedure is explicitly adopted or supported
+by authoritative repository policy. Use existing SYNC to update the owning
+workflow or convention; retain the lesson and its provenance in the experience
+catalog. Copy only necessary actionable guidance and optionally link to evidence;
+do not duplicate the full lesson or create another workflow when an existing
+owner suffices. Repetition alone does not authorize promotion. Review-only
+work proposes changes without writing. No new lifecycle operation is needed.
 
 ## Authority
 
