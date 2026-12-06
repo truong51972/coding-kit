@@ -49,7 +49,7 @@ def test_claude_reflect_coexists_with_failure_guard(tmp_path: Path) -> None:
     install = _run(repo, "claude", "install", "--with-reflect", "--with-failure-guard")
     assert install.returncode == 0, install.stderr
     assert _events(config, "--host claude-reflect") == {
-        "PostToolUse", "Stop", "PreCompact", "UserPromptSubmit"}
+        "PostToolUse", "PostToolUseFailure", "Stop", "PreCompact", "UserPromptSubmit"}
     assert _events(config, "--host claude-codex") == {
         "SessionStart", "SubagentStart", "PostToolUse", "PostToolUseFailure"}
     assert json.loads(config.read_text())["permissions"] == {"allow": ["Read"]}

@@ -224,3 +224,16 @@ def test_codex_apply_patch_move_and_ambiguous_paths_are_not_suppressed(tmp_path:
     _event(root, home, "codex", "PostToolUse", tool_name="apply_patch",
            tool_input={"command": "*** Begin Patch\n(no target headers)\n*** End Patch"})
     assert _event(root, home, "codex", "Stop")["decision"] == "block"
+
+
+def test_activity_only_and_failure_trigger_one_review(tmp_path: Path) -> None:
+    root, home = _repo(tmp_path), tmp_path / "state"
+    _event(root, home, "codex", "UserPromptSubmit", turn_id="a", prompt="Investigate")
+    _event(root, home, "codex", "PostToolUse", turn_id="a", tool_name="Bash")
+    assert _event(root, home, "codex", "Stop", turn_id="a") is None
+    _event(root, home, "codex", "PostToolUse", turn_id="a", tool_name="mcp__repo__read")
+    assert _event(root, home, "codex", "Stop", turn_id="a")["decision"] == "block"
+    assert _event(root, home, "codex", "Stop", turn_id="a") is None
+    _event(root, home, "claude", "PostToolUseFailure", tool_name="Bash")
+    assert _event(root, home, "claude", "Stop")["decision"] == "block"
+    assert _event(root, home, "claude", "Stop") is None
