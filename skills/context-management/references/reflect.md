@@ -46,9 +46,19 @@ a potential reusable knowledge delta. Users do not need to ask the agent to
 | No useful new information | NO_CHANGE | None |
 | Decision-relevant unresolved premise | TRACK_ASSUMPTION | Task artifact or optional project ledger; see [assumptions.md](assumptions.md) |
 | Current source-backed fact or accepted durable convention | SYNC | Relevant `.agents/contexts/` shard |
+| Adopted reusable task-specific procedure | SYNC | Relevant workflow shard; see [workflows.md](workflows.md) |
 | Verified reusable failure and resolution | CAPTURE | Experience catalog; see [experiences.md](experiences.md) |
 | Latest execution state, ownership hold, in-flight operation | ROUTE_ONLY | Project-owned register/workflow; not memory |
 | Contradiction, insufficient evidence, or missing authority | DEFER | Existing task/assumption owner; never invent a verified fact |
+
+## Procedure promotion
+
+A verified experience may inform an adopted procedure, but CAPTURE and SYNC
+own distinct records. Verify current applicability and adoption authority
+before updating a workflow. Preserve the historical lesson in its catalog;
+store only necessary actionable guidance under the current owner. Do not
+promote based on recurrence alone or automatically write a second record.
+Use [workflows.md](workflows.md) for placement and deduplication.
 
 ## Source, authority and provenance
 
@@ -75,7 +85,7 @@ coordinator state and crash recovery belong to the project/harness.
 
 Before reporting completion of substantive authorized repository work, ask:
 
-- Did a source-backed current fact, adopted convention or important routing
+- Did a source-backed current fact, adopted convention/procedure or important routing
   boundary change? If yes, run scoped SYNC.
 - Did we learn a reusable, **verified** failure/resolution? If yes, consider
   CAPTURE, not a guessed lesson.

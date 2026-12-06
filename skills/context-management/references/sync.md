@@ -16,7 +16,8 @@ Sync changes to:
 - Architecture boundaries.
 - Component ownership.
 - Source-of-truth locations.
-- Stable repository workflows.
+- Stable repository workflows; use optional `workflows/` shards for procedures
+  with a distinct activation boundary (see [workflows.md](workflows.md)).
 - Stable conventions.
 - Reusable quality guardrails.
 - Durable invariants.
@@ -57,6 +58,10 @@ A verified fact may replace an obsolete assumption, but preserve a concise
 resolution and pointer in its canonical assumption owner when needed. A
 repeated, unverified assumption must not be silently promoted. See
 [assumptions.md](assumptions.md).
+
+For an adopted procedure informed by an experience, sync only the actionable
+current guidance to the existing owner, preserving historical evidence in the
+experience catalog. See [workflows.md](workflows.md).
 
 Cleanup is part of sync. Do not run a separate cleanup flow unless maintenance
 conditions apply. Project-delegated operational resources retain their own

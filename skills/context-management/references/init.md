@@ -60,6 +60,9 @@ or asks you to inspect source files.
   individual Markdown files or specific folders (trailing `/`) in the managed
   Context Index; a folder route covers all nested Markdown shards without
   registering each file. Do not register the contexts root as a catch-all.
+- When a real recurring or specialized procedure needs targeted loading, use
+  optional `workflows/` shards as described in [workflows.md](workflows.md).
+  Do not create an empty workflow folder or starter procedures speculatively.
 - Keep the `AGENTS.md` block registration-only even when repository context grows.
 
 ## Adaptation Examples

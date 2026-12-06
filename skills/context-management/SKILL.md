@@ -5,7 +5,8 @@ description: Manage durable repo context when AGENTS.md has the context-manageme
 
 # Context Management
 
-Manage current repository knowledge under `.agents/contexts/`, verified historical
+Manage current repository knowledge (facts, conventions, adopted workflows)
+under `.agents/contexts/`, verified historical
 lessons in the `.agents/experiences/` catalog (or optional personal notebook),
 and decision-relevant unresolved assumptions under the smallest appropriate
 task/project owner. Load only what the task needs.
@@ -29,6 +30,16 @@ their exact details. Treat source as authoritative whenever it conflicts with
 context. When two source artifacts disagree, resolve authority from explicit
 ownership and priority rules before deciding what context is stale; do not let
 recency alone choose the winner.
+
+## Workflow context (on demand)
+
+Use optional `.agents/contexts/workflows/` shards for stable, task-specific
+repository procedures that should not be loaded during ordinary work. Register
+the folder with a concise activation hint in the Context Index; select applicable
+workflows individually by filename. Complementary workflows may compose when
+needed; never preload a bundle. Read [workflows.md](references/workflows.md)
+when creating, migrating, or maintaining workflow shards. A workflow is not
+a new host skill or permission grant.
 
 ## Experience memory (on demand)
 
