@@ -5,7 +5,7 @@ description: Use when a coding agent has a declared GitHub App identity or needs
 
 # GitHub Agent Identity
 
-Read the identity alias from the agent instruction declaration, not from an assumed bot name. Example: `You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.`
+Read the identity alias from the agent instruction declaration, not from an assumed bot name. Example: ``You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.``
 
 ## Daily operations
 

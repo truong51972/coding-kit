@@ -1,6 +1,8 @@
 import importlib.machinery
 import importlib.util
 import os
+import subprocess
+import shutil
 from pathlib import Path
 import tempfile
 import unittest
@@ -46,6 +48,29 @@ class GhaTests(unittest.TestCase):
             self.assertEqual(env["GIT_AUTHOR_NAME"], "bot[bot]")
             self.assertEqual(env["GIT_COMMITTER_EMAIL"], "bot@example.com")
             self.assertEqual(env["GHA_PROFILE"], "soren")
+
+    def test_install_copy_and_collision(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(gha.Path, "home", return_value=Path(d)):
+            gha.install()
+            dest = Path(d) / ".local/bin/gha"
+            self.assertEqual(dest.read_bytes(), gha.SCRIPT.read_bytes())
+            self.assertTrue(os.access(dest, os.X_OK))
+            gha.install()
+            dest.write_text("unrelated")
+            with self.assertRaises(ValueError):
+                gha.install()
+            self.assertEqual(dest.read_text(), "unrelated")
+
+    @unittest.skipUnless(shutil.which("git"), "Git required")
+    def test_worktree_ssh_rewrite_and_author(self):
+        with tempfile.TemporaryDirectory() as d, patch.object(gha, "PROFILE", "soren"), patch.dict(os.environ, {"XDG_CONFIG_HOME": d, "GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": "/dev/null"}):
+            git = shutil.which("git")
+            subprocess.run([git, "init", "-q", d], check=True)
+            subprocess.run([git, "-C", d, "remote", "add", "origin", "git@github.com:Owner/Repo.git"], check=True)
+            env = gha.git_environment({"login": "bot[bot]", "email": "bot@example.com"}, git, ["-C", d, "push"], ".")
+            self.assertEqual(gha.git_output(git, ["-C", d, "remote", "get-url", "origin"], ".", env), ["https://github.com/Owner/Repo.git"])
+            self.assertIn("bot[bot] <bot@example.com>", gha.git_output(git, ["-C", d, "var", "GIT_AUTHOR_IDENT"], ".", env)[0])
+            self.assertEqual(gha.git_output(git, ["-C", d, "remote", "get-url", "origin"], "."), ["git@github.com:Owner/Repo.git"])
 
     def test_repository_scope(self):
         self.assertEqual(gha.remote_repo("git@github.com:Owner/Repo.git"), "owner/repo")
