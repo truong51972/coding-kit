@@ -1,13 +1,14 @@
 ---
-name: issue-workflow
-description: Work on GitHub issues and pull requests, refine backlog items, manage Kanban status, coordinate ownership, verify acceptance criteria, and handle blockers.
+name: agentic-sdlc
+description: Guide agentic software development from backlog refinement and Kanban dispatch through implementation, PR review, acceptance verification, release, and feedback using GitHub Issues and Projects.
 ---
 
-# Issue Workflow
+# Agentic SDLC
 
-Use for issue-driven implementation, triage, PR review, or authorized task
-coordination. Review-only requests are read-only; explicit user instructions
-override task-selection defaults, not permission or safety boundaries.
+Use for issue-driven development, triage, PR review, authorized task
+coordination, release verification, or lifecycle feedback. Review-only requests
+are read-only; explicit user instructions override task-selection defaults, not
+permission or safety boundaries.
 
 ## Principles
 
@@ -28,7 +29,7 @@ override task-selection defaults, not permission or safety boundaries.
 | Todo | Approved, ready candidate for execution. |
 | In progress | Claimed by an authorized worker; implementation and testing. |
 | In review | PR ready for review and required validation. |
-| Done | Definition of done satisfied, implementation merged, issue closed. |
+| Done | Repository-defined completion criteria satisfied and issue closed. |
 
 Only pull Todo items autonomously under an authorized dispatcher. Before
 claiming, verify scope, acceptance criteria, dependencies, priority, capacity
@@ -55,11 +56,12 @@ state. Do not fabricate transitions if status tools are unavailable.
 - Re-read the issue and update its checklist only with verified evidence,
   preserving wording and concurrent changes. Distinguish PR-head, merged,
   deployed and operator-validated evidence.
-- Use `Closes #N` only when all requirements for closing on merge are satisfied;
-  otherwise use `Refs #N` and identify remaining criteria. Reevaluate on PR
+- Use `Closes #N` only when closure on merge is permitted and all required
+  pre-merge criteria are verified; otherwise use `Refs #N` and identify remaining criteria. Reevaluate on PR
   updates and verify native closing linkage when applicable.
-- Do not bypass required checks, merge or manually close without authorization.
-  Do not mark a parent complete until required children are actually complete.
+- Respect repository-defined approval, merge, and closure policies. Do not
+  bypass required checks or exceed delegated authority. Do not mark a parent
+  complete until required children are actually complete.
 
 ## Blockers and completion
 
@@ -71,8 +73,16 @@ changes; on resumption, re-read current requirements and revalidate the blocker.
 
 Report PR, validation evidence, checklist, status and remaining limitations.
 Keep incomplete work open; never claim a successful transition or completed
-criterion without evidence. Issue completion is separate from release delivery;
-respect repository release policy and report deployment defects as Bug issues.
+criterion without evidence.
+
+## Release and feedback
+
+- Follow the repository's release, deployment, and verification policies.
+- Distinguish implementation completion from release delivery and runtime
+  verification; keep work open when its acceptance criteria require them.
+- Preserve traceability between issues, PRs, releases, and validation evidence.
+- Report verified regressions and deployment failures as actionable backlog
+  items (Bug where applicable); check for existing issues before creating new ones.
 
 This skill guides agent behavior; scheduling, exclusive claims, concurrency
 and recovery belong to the execution environment. It grants no new permissions.
