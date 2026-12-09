@@ -40,6 +40,7 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 
 | Skill | Use it for |
 | --- | --- |
+| [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Agentic software development lifecycle: backlog, Kanban, task ownership, PR review, acceptance evidence, release, and feedback. |
 | [`celery-worker`](skills/celery-worker/SKILL.md) | Celery task boundaries, acknowledgements, retries, broker routing, Django producers, worker lifecycle, and integration tests. |
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
 | [`dependency-injection`](skills/dependency-injection/SKILL.md) | Python DI and resource lifecycle across FastAPI, Celery, CLI entry points, and test overrides. |
@@ -104,6 +105,7 @@ coding-kit/
 ├── LICENSE
 ├── .github/workflows/          # Targeted regression checks
 └── skills/
+    ├── agentic-sdlc/
     ├── celery-worker/
     ├── context-management/
     ├── dependency-injection/
