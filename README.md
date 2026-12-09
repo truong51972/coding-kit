@@ -44,7 +44,6 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
 | [`dependency-injection`](skills/dependency-injection/SKILL.md) | Python DI and resource lifecycle across FastAPI, Celery, CLI entry points, and test overrides. |
 | [`drf-api-architecture`](skills/drf-api-architecture/SKILL.md) | Django REST Framework API boundaries, serializers, scoped object access, workflows, asynchronous job endpoints, and contracts. |
-| [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | GitHub App identity profiles and command-scoped Git/GH authentication through standalone GHA. |
 | [`python-monorepo-architecture`](skills/python-monorepo-architecture/SKILL.md) | Python app/package boundaries, `uv` dependency management, Dockerfiles, Compose, and monorepo layouts. |
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Production system/developer prompts for structured extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 
@@ -109,7 +108,6 @@ coding-kit/
     ├── context-management/
     ├── dependency-injection/
     ├── drf-api-architecture/
-    ├── github-agent-identity/
     ├── python-monorepo-architecture/
     └── system-prompt-builder/
 ```
