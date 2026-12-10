@@ -41,11 +41,7 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 | Skill | Use it for |
 | --- | --- |
 | [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Agentic software development lifecycle: backlog, Kanban, task ownership, PR review, acceptance evidence, release, and feedback. |
-| [`celery-worker`](skills/celery-worker/SKILL.md) | Celery task boundaries, acknowledgements, retries, broker routing, Django producers, worker lifecycle, and integration tests. |
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
-| [`dependency-injection`](skills/dependency-injection/SKILL.md) | Python DI and resource lifecycle across FastAPI, Celery, CLI entry points, and test overrides. |
-| [`drf-api-architecture`](skills/drf-api-architecture/SKILL.md) | Django REST Framework API boundaries, serializers, scoped object access, workflows, asynchronous job endpoints, and contracts. |
-| [`python-monorepo-architecture`](skills/python-monorepo-architecture/SKILL.md) | Python app/package boundaries, `uv` dependency management, Dockerfiles, Compose, and monorepo layouts. |
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Production system/developer prompts for structured extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 
 Skills have task-specific references and, where needed, helper scripts, hook adapters, examples, or tests. The agent should load relevant references on demand rather than ingesting every file.
@@ -106,11 +102,7 @@ coding-kit/
 ├── .github/workflows/          # Targeted regression checks
 └── skills/
     ├── agentic-sdlc/
-    ├── celery-worker/
     ├── context-management/
-    ├── dependency-injection/
-    ├── drf-api-architecture/
-    ├── python-monorepo-architecture/
     └── system-prompt-builder/
 ```
 
