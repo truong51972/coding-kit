@@ -1,65 +1,227 @@
-// Regression tests against the workflow source and T3 v0.1.15 runs contract.
-// Does NOT emulate the durable journal or execute GitHub/agent integration.
-import { readFileSync } from 'node:fs';
-import { test } from 'node:test';
-import assert from 'node:assert/strict';
-import vm from 'node:vm';
-import { createHash } from 'node:crypto';
-const file = new URL('../implement-work-item.ts', import.meta.url);
-const source = readFileSync(file, 'utf8').replace(/^import .*;\n/gm, '')
-  .replace(/return \{\s*execute,\s*finish,\s*readyItems,\s*dispatch,\s*observeNonReady,\s*preclaimFailure,\s*\};/, 'return {execute,finish,readyItems,dispatch,observeNonReady,preclaimFailure,assessChecks,checkState,assertSnapshot,assertOwnedPR,newPhase,threadWorkspace};');
-const op = f => (function*(){return yield f;})();
-async function run(gen){let next=gen.next();while(!next.done){try{const val=await (typeof next.value==='function'?next.value():next.value);next=gen.next(val);}catch(e){next=gen.throw(e);}}return next.value;}
-function setup({disableSchedule=false,threadDetail={threadId:'thread1',worktreePath:'/worktree'}}={}){
-  const data=new Map(), history=[], defs=[], started=[], runQueries=[], stepResults=new Map();let failStart=false;const agentCalls=[], commands=[];
-  const some=value=>({value}), none={none:true};
-  const option=v=>v===undefined?none:some(v);
-  const store={entry:(key)=>({get:op(()=>option(data.get(key))),set:value=>op(()=>{data.set(key,value);}),update:fn=>op(()=>{const v=fn(option(data.get(key)));if(v===undefined)data.delete(key);else data.set(key,v);return option(v);})}),entries:prefix=>op(()=>[...data].filter(([k])=>k.startsWith(prefix)).map(([key,value])=>({key,value})))};
-  const Schema=new Proxy({}, {get:()=>()=>({})});
-  const Effect={gen:f=>f(),fn:f=>f,fail:e=>op(()=>{throw e;}),tryPromise:({try:fn})=>op(fn),ensuring:(body,finalizer)=>op(async()=>{try{return await run(body);}finally{await run(finalizer);}})};
-  const step=(name,opts,effect)=>op(async()=>{const value=await run(effect);stepResults.set(name,value);return value;});
-  step.try=(name,opts,effect)=>op(async()=>{try{return {outcome:'done',value:await run(effect)};}catch(e){return {outcome:'failed',reason:e.message};}});
-  const T3={workflow:(name,opts,body)=>{const def={name,opts,body};defs.push(def);return def;},step,agent:{try:(name,options)=>op(()=>{agentCalls.push({name,options});return {outcome:'done',value:{ready:true},thread:{threadId:'thread1'}};})},ask:()=>op(()=>none),stop:r=>op(()=>{throw Error(r);}),skip:r=>op(()=>{throw Error(r);}),title:()=>op(()=>{}),subject:()=>op(()=>{}),within:(n,o,e)=>e,store,runs:options=>op(()=>{
-    const allowed=new Set(['workflow','status','keyPrefix','kind','tag','subject']);
-    for(const k of Object.keys(options)) if(!allowed.has(k)) throw Error('runs does not take '+k);
-    runQueries.push(options);
-    const {workflow,subject,status,keyPrefix,kind,tag}=options;
-    return history.filter(r=>(!workflow||r.workflow===(typeof workflow==='string'?workflow:workflow.name))&&(!subject||r.subject===subject)&&(!status||r.status===status)&&(!keyPrefix||r.key?.startsWith(keyPrefix))&&(!kind||r.kind===kind)&&(!tag||r.tags?.includes(tag))).slice(0,500);
-  }),every:()=>({}),start:(def,payload,opts)=>op(()=>{if(failStart){failStart=false;throw Error('lost start');}const old=history.find(r=>r.key===opts.key);if(old)return {runId:old.id};const id=`run${started.length+1}`;started.push({id,payload,...opts});history.unshift({id,workflow:def.name,key:opts.key,subject:opts.subject,status:'running'});return {runId:id};}),sleep:()=>op(()=>{})};
-  const ctx=vm.createContext({T3,Schema,Effect,Option:{isNone:o=>!!o.none},promisify:()=>async(file,args,opts)=>{commands.push({file,args,cwd:opts.cwd});if(file==='t3')return {stdout:JSON.stringify({thread:threadDetail})};if(args[0]==='worktree')return {stdout:'worktree /mock\0worktree /worktree\0'};if(args[0]==='rev-parse')return {stdout:'/mock/.git'};throw Error('Unexpected mock command');},execFile:()=>{},createHash,console,Date,process,setTimeout,realpath:async path=>path});
-  vm.runInContext((disableSchedule?source.replace('autoDispatch: true,','autoDispatch: false,'):source)+'\nCONFIG.projects=[]; globalThis.api={forProject,waitForCI,transient,assertNoClosing,originRepository,safeReport};',ctx);
-  const repo='test/repo', n=42, url=`https://github.com/${repo}/issues/${n}`, dkey=`oa/${repo}/dispatch/${n}`, ckey=`oa/${repo}/claim/${n}`;
-  const svc=ctx.api.forProject({repo,project:'/mock',board:{id:'board'},baseBranch:'main'});
-  const ended=(id,key)=>({id,workflow:'implement-work-item',key,subject:url,status:'stopped',endedAt:'2026-12-11T00:00:00Z'});
-  const endLatest=()=>{Object.assign(history[0],{status:'stopped',endedAt:'2026-12-11T00:00:00Z'});};
-  return {ctx,svc,repo,n,url,dkey,ckey,data,history,defs,started,ended,endLatest,runQueries,stepResults,T3,agentCalls,commands,failStart:()=>{failStart=true;}};
-}
-test('manual keyless history imports by run ID, observes non-Ready, then dispatches',async()=>{const s=setup();s.history.push(s.ended('manual'));assert.equal((await run(s.svc.dispatch(s.n,'tick1'))).kind,'warning');assert.equal(s.data.get(s.dkey).runId,'manual');assert.equal(s.data.get(s.dkey).key,undefined);await run(s.svc.observeNonReady({numbers:[]}));assert.equal(s.data.get(s.dkey).phase,'eligible');assert.equal((await run(s.svc.dispatch(s.n,'tick2'))).kind,'dispatched');assert.equal(s.started.length,1);});
-test('explicit manual requeue recovers keyless history without an observed non-Ready tick',async()=>{const s=setup();s.history.push(s.ended('manual'));assert.equal((await run(s.svc.dispatch(s.n,'manual-1',true))).kind,'dispatched');});
-test('active run blocks even an explicit requeue',async()=>{const s=setup();await run(s.svc.dispatch(s.n,'tick1'));assert.equal((await run(s.svc.dispatch(s.n,'tick2',true))).reason,'active');assert.equal(s.started.length,1);});
-test('lost start reserves same key and retries without duplicating',async()=>{const s=setup();s.failStart();await assert.rejects(run(s.svc.dispatch(s.n,'tick1')),/lost start/);const key=s.data.get(s.dkey).key;await run(s.svc.dispatch(s.n,'tick2'));assert.equal(s.started[0].key,key);});
-test('preclaim retry preserves phase through onEnd and creates new attempt after cooldown',async()=>{const s=setup();await run(s.svc.dispatch(s.n,'tick1'));const first=s.started[0];await run(s.svc.preclaimFailure(first.payload,first.id,'transient',true));await run(s.svc.finish(first.payload,{id:first.id,outcome:'stopped'}));s.endLatest();assert.equal(s.data.get(s.dkey).phase,'retryable');assert.equal((await run(s.svc.dispatch(s.n,'tick2'))).reason,'retry-backoff');s.data.get(s.dkey).retryAt=0;await run(s.svc.dispatch(s.n,'tick3'));assert.notEqual(s.started[1].key,first.key);assert.equal(s.data.get(s.dkey).attempts,2);});
-test('preclaim retry budget exhausted after 3 attempts',async()=>{const s=setup();await run(s.svc.dispatch(s.n,'tick1'));for(let i=0;i<3;i++){const a=s.started[i];await run(s.svc.preclaimFailure(a.payload,a.id,'transient',true));await run(s.svc.finish(a.payload,{id:a.id,outcome:'stopped'}));s.endLatest();s.data.get(s.dkey).retryAt=0;if(i<2)await run(s.svc.dispatch(s.n,`tick${i+2}`));}assert.equal(s.data.get(s.dkey).phase,'awaiting-requeue');assert.equal((await run(s.svc.dispatch(s.n,'tick4'))).kind,'idle');assert.equal(s.started.length,3);});
-test('permanent preclaim error awaits explicit requeue',async()=>{const s=setup();await run(s.svc.dispatch(s.n,'tick1'));const a=s.started[0];await run(s.svc.preclaimFailure(a.payload,a.id,'invalid board',false));await run(s.svc.finish(a.payload,{id:a.id,outcome:'stopped'}));s.endLatest();assert.equal((await run(s.svc.dispatch(s.n,'tick2'))).reason,'awaiting-explicit-requeue');});
-test('legacy armed entry still dispatches',async()=>{const s=setup();s.history.push(s.ended('legacy','oldkey'));s.data.set(s.dkey,{key:'oldkey',runId:'legacy',armed:true});assert.equal((await run(s.svc.dispatch(s.n,'tick1'))).kind,'dispatched');});
-test('stale claim recovered only when exact owner terminal',async()=>{const s=setup();s.history.push(s.ended('owner'));s.data.set(s.ckey,{runId:'owner'});assert.equal((await run(s.svc.dispatch(s.n,'tick1'))).kind,'warning');assert.equal(s.data.has(s.ckey),false);assert.equal(s.data.get(s.dkey).phase,'awaiting-requeue');});
-test('unproven claim never released',async()=>{const s=setup();s.data.set(s.ckey,{runId:'unknown'});assert.equal((await run(s.svc.dispatch(s.n,'tick1'))).kind,'warning');assert.equal(s.data.get(s.ckey).runId,'unknown');});
-test('truncated history fails closed even if an active owner is beyond the 500-row cap',async()=>{const s=setup();for(let i=0;i<500;i++)s.history.push(s.ended('old'+i));s.history.push({id:'active',workflow:'implement-work-item',subject:s.url,status:'waiting'});await assert.rejects(run(s.svc.dispatch(s.n,'tick1')),/history may be truncated/);assert.equal(s.started.length,0);assert.equal(s.data.size,0);});
-test('truncated history never releases an existing claim',async()=>{const s=setup();for(let i=0;i<500;i++)s.history.push(s.ended('old'+i));s.data.set(s.ckey,{runId:'owner'});await assert.rejects(run(s.svc.observeNonReady({numbers:[]})),/history may be truncated/);assert.equal(s.data.get(s.ckey).runId,'owner');});
-test('history ignores runs from unrelated workflows',async()=>{const s=setup();s.history.push({id:'other',workflow:'other',subject:s.url,status:'running'});assert.equal((await run(s.svc.dispatch(s.n,'tick1'))).kind,'dispatched');});
-const roll=(state='SUCCESS',link='https://ci/1')=>[{__typename:'CheckRun',name:'build',status:'COMPLETED',conclusion:state,detailsUrl:link}];
-const ev=(state='passing',link='https://ci/1')=>({type:'CheckRun',name:'build',link,state,id:1,sha:'a',app:1});
-test('CI requires actual evidence; duplicate same-name failure cannot be ignored',()=>{const s=setup();assert.equal(s.svc.assessChecks(roll(),[]).state,'pending');assert.equal(s.svc.assessChecks(roll(),[ev()]).state,'passing');assert.equal(s.svc.assessChecks(roll(),[ev(),{...ev('failing','https://ci/2'),app:2}]).state,'failing');});
-test('CI rejects unrelated URL and requires convergence of state',()=>{const s=setup();assert.equal(s.svc.assessChecks(roll(),[ev('passing','https://ci/2')]).state,'pending');assert.equal(s.svc.assessChecks(roll('FAILURE'),[ev()]).state,'pending');});
-test('CI cancellation/action_required is infrastructure or human intervention, not a code fix',()=>{const s=setup();assert.equal(s.svc.checkState('completed','cancelled'),'error');assert.equal(s.svc.checkState('completed','action_required'),'error');assert.equal(s.svc.assessChecks(roll('CANCELLED'),[ev('error')]).state,'error');});
-test('CI transient error keeps polling, and stable evidence requires 2 snapshots',async()=>{const s=setup();let count=0;const result=await run(s.ctx.api.waitForCI('gate',async()=>{count++;if(count===1)throw Error('503');return {state:'passing',revision:'sha-1'};}));assert.equal(result.state,'passing');assert.equal(count,3);});
-test('CI fast recheck only skips delay if full revision matches prior settled evidence',async()=>{const s=setup();let count=0;await run(s.ctx.api.waitForCI('gate',async()=>{count++;return {state:'passing',revision:'same'};},'same'));assert.equal(count,1);count=0;await run(s.ctx.api.waitForCI('gate',async()=>{count++;return {state:'passing',revision:'new'};},'same'));assert.equal(count,2);});
-test('immutable issue snapshot detects requirement change',()=>{const s=setup();const original={issueId:'i',itemId:'p',contentHash:'old'};assert.doesNotThrow(()=>s.svc.assertSnapshot({...original},original));assert.throws(()=>s.svc.assertSnapshot({...original,contentHash:'new'},original),/requirements changed/);});
-test('PR ownership marker and closing keywords fail closed',()=>{const s=setup();assert.throws(()=>s.svc.assertOwnedPR({body:'wrong'},'sdlc/issue-42-run1'),/marker/);assert.doesNotThrow(()=>s.svc.assertOwnedPR({body:'<!-- sdlc-run:run1 -->'},'sdlc/issue-42-run1'));assert.throws(()=>s.ctx.api.assertNoClosing('Fixes #42','commit'),/Closing keywords/);});
-test('manual dispatcher remains registered when schedule disabled',()=>{const s=setup({disableSchedule:true});const def=s.defs.find(d=>d.name==='ready-dispatcher');assert.ok(def);assert.equal(def.opts.triggers.length,0);assert.equal(def.opts.version,12);assert.equal(s.defs.find(d=>d.name==='implement-work-item').opts.concurrency,3);});
-test('v0.1.15 mock rejects unsupported pagination keys',async()=>{const s=setup();for(const key of ['limit','before'])await assert.rejects(run(s.T3.runs({[key]:1})),/runs does not take/);});
-test('dispatcher executes dispatch-capacity using only supported options',async()=>{const s=setup();const def=s.defs.find(d=>d.name==='ready-dispatcher');assert.equal(def.opts.triggers.length,1);for(const status of ['running','waiting','paused'])s.history.push({id:status,workflow:'implement-work-item',status});s.history.push({id:'other',workflow:'other',status:'running'});await assert.rejects(run(def.body({}, {id:'test-tick'})),/No actionable work items/);assert.equal(s.stepResults.get('dispatch-capacity'),3);assert.equal(s.runQueries.length,3);for(const q of s.runQueries)assert.deepEqual(Object.keys(q).sort(),['status','workflow']);});
+// Mock the T3 v0.1.15 contract; real-server smoke testing is separate.
+import { readFileSync } from "node:fs";
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import vm from "node:vm";
 
-test('new phase starts its actual task directly in a pinned native worktree',async()=>{const s=setup();const sha='a'.repeat(40);const result=await run(s.svc.newPhase({number:s.n},'analyze',sha,'20 minutes',{},'Analyze requirements',true));assert.equal(result.outcome,'done');assert.equal(s.agentCalls.length,1);const call=s.agentCalls[0];assert.equal(call.name,'analyze');assert.equal(call.options.workspace.type,'worktree');assert.equal(call.options.workspace.baseRef,sha);assert.equal(call.options.workspace.startFromOrigin,false);assert.equal(call.options.interactionMode,'plan');assert.match(call.options.brief,/Analyze requirements/);assert.doesNotMatch(call.options.brief,/using pwd/);});
-test('native thread metadata resolves the actual registered worktree without a model call',async()=>{const s=setup();assert.equal(await s.svc.threadWorkspace({threadId:'thread1'}),'/worktree');assert.equal(s.agentCalls.length,0);assert.equal(s.commands[0].file,'t3');assert.deepEqual(Array.from(s.commands[0].args),['thread','show','thread1','--messages','0','--json']);});
-test('native workspace resolution rejects mismatched thread, root and foreign paths',async()=>{for(const [detail,pattern] of [[{threadId:'other',worktreePath:'/worktree'},/identity mismatch/],[{threadId:'thread1',worktreePath:'/mock'},/primary checkout/],[{threadId:'thread1',worktreePath:'/foreign'},/not a registered project worktree/]]){const s=setup({threadDetail:detail});await assert.rejects(s.svc.threadWorkspace({threadId:'thread1'}),pattern);}const s=setup();await assert.rejects(s.svc.threadWorkspace({threadId:'thread1',environment:'remote'}),/Expected a local T3 thread/);});
+const source = readFileSync(new URL("../implement-work-item.ts", import.meta.url), "utf8")
+  .replace(/^import .*;\n/gm, "");
+const op = f => (function* () { return yield f; })();
+async function run(gen) {
+  let next = gen.next();
+  while (!next.done) {
+    try { next = gen.next(await (typeof next.value === "function" ? next.value() : next.value)); }
+    catch (e) { next = gen.throw(e); }
+  }
+  return next.value;
+}
+function setup() {
+  const data = new Map(), history = [], defs = [], started = [], agentCalls = [], comments = [], commands = [];
+  const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
+  const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
+  let ready = [n], failStart = false, failAgent = false;
+  const option = value => value === undefined ? { none: true } : { value };
+  const store = {
+    entry: key => ({
+      get: op(() => option(data.get(key))),
+      set: value => op(() => { data.set(key, value); }),
+      delete: op(() => { data.delete(key); }),
+      update: fn => op(() => {
+        const value = fn(option(data.get(key)));
+        if (value === undefined) data.delete(key); else data.set(key, value);
+        return option(value);
+      }),
+    }),
+    entries: prefix => op(() => [...data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
+  };
+  const Schema = new Proxy({}, { get: () => () => ({}) });
+  const Effect = { gen: f => f(), fn: f => f, tryPromise: ({ try: fn, catch: recover }) => op(async () => {
+    try { return await fn(); } catch (e) { throw recover(e); }
+  }) };
+  const step = (name, opts, effect) => op(() => run(effect));
+  step.try = (name, opts, effect) => op(async () => {
+    try { return { outcome: "done", value: await run(effect) }; }
+    catch (e) { return { outcome: "failed", reason: e.message }; }
+  });
+  const T3 = {
+    workflow: (name, opts, body) => { const def = { name, opts, body }; defs.push(def); return def; },
+    step, store, every: interval => ({ interval }),
+    subject: () => op(() => {}), title: () => op(() => {}),
+    skip: reason => op(() => { throw Error("SKIP: " + reason); }),
+    stop: reason => op(() => { throw Error("STOP: " + reason); }),
+    runs: filters => op(() => {
+      for (const key of Object.keys(filters)) assert.ok(["workflow", "subject", "status"].includes(key));
+      return history.filter(r => (!filters.workflow || filters.workflow === r.workflow)
+        && (!filters.subject || filters.subject === r.subject)
+        && (!filters.status || filters.status === r.status)).slice(0, 500);
+    }),
+    start: (def, payload, opts) => op(() => {
+      const existing = history.find(r => r.workflow === def.name && r.key === opts.key);
+      if (existing) return { runId: existing.id };
+      const id = "run" + (started.length + 1);
+      started.push({ id, payload, ...opts });
+      history.unshift({ id, workflow: def.name, key: opts.key, subject: opts.subject, status: "running" });
+      if (failStart) { failStart = false; throw Error("Lost start acknowledgement"); }
+      return { runId: id };
+    }),
+    agent: { try: (name, opts) => op(() => {
+      agentCalls.push({ name, opts });
+      return failAgent ? { outcome: "failed", reason: "private password=secret" } : { outcome: "done", value: "Agent report posted" };
+    }) },
+  };
+  const execute = async (file, args, opts) => {
+    commands.push({ file, args });
+    let value;
+    if (file === "git") {
+      if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
+      else if (args[0] === "remote") value = "https://github.com/test/repo.git";
+    } else if (args[0] === "repo") value = { nameWithOwner: repo, defaultBranchRef: { name: "main" } };
+    else if (args[0] === "api" && args[1] === "graphql") {
+      const query = args.find(x => x.startsWith("query="));
+      const pageInfo = { hasNextPage: false, endCursor: null };
+      if (query.includes("projectsV2")) value = { data: { repository: { projectsV2: { pageInfo, nodes: [{ id: "board", closed: false, field: { options: [{ name: "Ready" }] } }] } } } };
+      else value = { data: { node: { closed: false, items: { pageInfo, nodes: ready.map(number => ({
+        isArchived: false, fieldValueByName: { name: "Ready" }, content: { number, state: "OPEN", repository: { nameWithOwner: repo } },
+      })) } } } };
+    } else if (args[0] === "issue" && args[1] === "view") value = { state: "OPEN" };
+    else if (args[0] === "api" && args.includes("--slurp")) value = [comments.map(body => ({ body }))];
+    else if (args[0] === "issue" && args[1] === "comment") { comments.push(args.at(-1)); value = ""; }
+    if (value === undefined) throw Error("Unexpected command " + args[0]);
+    return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
+  };
+  const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
+    execFile: () => {}, promisify: () => execute, realpath: async p => p, process, console });
+  vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={dispatch,observeNonReady,claim,briefFor,fallbackReport,entry,execution,pages};', ctx);
+  const api = ctx.api;
+  const worker = defs.find(d => d.name === "work-item-agent");
+  const dispatcher = defs.find(d => d.name === "work-item-dispatcher");
+  const end = id => Object.assign(history.find(r => r.id === id), { status: "stopped", endedAt: "2026-12-11T10:00:00Z" });
+  return { api, worker, dispatcher, repo, n, url, reg, data, history, started, agentCalls, comments, commands, end,
+    setReady: value => { ready = value; }, loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; } };
+}
+
+test("version 1 uses new workflow IDs and one agent worker", () => {
+  const s = setup();
+  assert.equal(s.worker.opts.version, 1);
+  assert.equal(s.dispatcher.opts.version, 1);
+  assert.equal(s.worker.opts.concurrency, 3);
+  assert.equal(s.dispatcher.opts.concurrency, 1);
+});
+
+test("dispatch only once while Ready, including after terminal completion", async () => {
+  const s = setup(), dispatch = (id, force) => run(s.api.dispatch(s.reg, s.n, id, force));
+  assert.equal(await dispatch("tick1"), true);
+  assert.equal(await dispatch("tick2", true), false);
+  s.end(s.started[0].id);
+  assert.equal(await dispatch("tick3"), false);
+  assert.equal(s.started.length, 1);
+  await run(s.api.observeNonReady(s.reg, []));
+  assert.equal(await dispatch("tick4"), true);
+  assert.equal(s.started.length, 2);
+});
+
+test("explicit requeue permits a terminal item that never left Ready", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick1"));
+  s.end(s.started[0].id);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual2", true)), true);
+  assert.equal(s.started.length, 2);
+});
+
+test("lost start response is retried using the same key, not a second agent", async () => {
+  const s = setup();
+  s.loseStart();
+  await assert.rejects(run(s.api.dispatch(s.reg, s.n, "tick1")), /Lost start/);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), false);
+  s.end(s.started[0].id);
+  await run(s.api.dispatch(s.reg, s.n, "tick3"));
+  assert.equal(s.started.length, 1);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick4")), false);
+});
+
+test("active legacy workflow prevents a competing new agent", async () => {
+  const s = setup();
+  s.history.push({ id: "legacy", workflow: "implement-work-item", subject: s.url, status: "paused" });
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1", true)), false);
+  assert.equal(s.started.length, 0);
+});
+
+test("truncated issue history fails closed", async () => {
+  const s = setup();
+  for (let i = 0; i < 500; i++) s.history.push({ id: String(i), workflow: "work-item-agent", subject: s.url, status: "stopped", endedAt: "now" });
+  await assert.rejects(run(s.api.dispatch(s.reg, s.n, "tick")), /truncated/);
+  assert.equal(s.started.length, 0);
+});
+
+test("worker receives one unstructured agent brief in a native worktree", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  const result = await run(s.worker.body(payload, { id }));
+  assert.equal(result.outcome, "agent-returned");
+  assert.equal(s.agentCalls.length, 1);
+  const { opts } = s.agentCalls[0];
+  assert.equal(opts.workspace.type, "worktree");
+  assert.equal(opts.workspace.baseRef, "origin/main");
+  assert.equal(opts.workspace.startFromOrigin, true);
+  assert.equal(opts.interactionMode, "default");
+  assert.equal(opts.returns, undefined);
+  assert.match(opts.brief, /agentic-sdlc/);
+  assert.match(opts.brief, /deployment checks/);
+  assert.ok(opts.brief.includes(s.url));
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  assert.equal(s.comments.length, 0);
+  assert.ok(!s.commands.some(c => c.args.includes("mutation") || c.args[0] === "push"));
+});
+
+test("worker skips an item that leaves Ready before agent starts", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  s.setReady([]);
+  await assert.rejects(run(s.worker.body(payload, { id })), /no longer Ready/);
+  assert.equal(s.agentCalls.length, 0);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "skipped" }));
+  assert.equal(s.comments.length, 0);
+});
+
+test("duplicate worker cannot steal the same reservation", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { payload } = s.started[0];
+  await assert.rejects(run(s.worker.body(payload, { id: "duplicate" })), /No matching dispatch reservation/);
+  assert.equal(s.agentCalls.length, 0);
+});
+
+test("agent interruption posts one actionable fallback without secrets or board mutations", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  s.failAgent();
+  await assert.rejects(run(s.worker.body(payload, { id })), /Agent execution interrupted/);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "stopped", reason: "password=secret" }));
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "stopped" }));
+  assert.equal(s.comments.length, 1);
+  assert.match(s.comments[0], /Agent execution/);
+  assert.match(s.comments[0], /Next action/);
+  assert.match(s.comments[0], /unverified/);
+  assert.doesNotMatch(s.comments[0], /password=secret/);
+  assert.ok(!s.commands.some(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))));
+});
+
+test("dispatcher limits launches to available capacity and hides idle ticks", async () => {
+  const s = setup();
+  s.setReady([42, 43, 44, 45]);
+  s.history.push({ id: "active", workflow: "work-item-agent", status: "paused" });
+  const result = await run(s.dispatcher.body({}, { id: "tick" }));
+  assert.equal(result.length, 2);
+  assert.equal(s.started.length, 2);
+  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable Ready/);
+  assert.equal(s.started.length, 2);
+});
+
+test("pagination rejects missing or repeated cursors", async () => {
+  const s = setup();
+  await assert.rejects(s.api.pages(async () => ({ nodes: [], pageInfo: { hasNextPage: true, endCursor: null } })), /Invalid pagination cursor/);
+  await assert.rejects(s.api.pages(async () => ({ nodes: [], pageInfo: { hasNextPage: true, endCursor: "same" } })), /Invalid pagination cursor/);
+});
