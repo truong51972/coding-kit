@@ -47,7 +47,6 @@ const POLICY = {
   // Orchestration time budgets, not repository-specific validation commands.
   timeout: {
     analyze: "20 minutes",
-    bootstrap: "5 minutes",
     dev: "60 minutes",
     test: "30 minutes",
     review: "35 minutes",
@@ -999,16 +998,6 @@ function forProject({ project, repo, baseBranch, board }) {
     if (!shaValid(sha)) throw new Error("Invalid HEAD");
     return sha;
   }
-  async function prepareDev(path, branch, base) {
-    path = await verifyWorkspace(path);
-    if ((await workspaceHead(path, undefined, true)) !== base)
-      throw new Error("Worktree setup did not start at pinned revision");
-    const current = await git(["branch", "--show-current"], path);
-    if (current !== branch) await git(["switch", "-c", branch, base], path);
-    if ((await workspaceHead(path, branch, true)) !== base)
-      throw new Error("Unexpected initial branch revision");
-    return path;
-  }
   async function validateLocalCommit(
     path,
     branch,
@@ -1260,7 +1249,6 @@ function forProject({ project, repo, baseBranch, board }) {
     summary: Str,
     blockers: Schema.Array(Str),
   });
-  const WorkspaceResult = Schema.Struct({ path: Str });
   const gitPool = `sdlc-git:${norm(repo)}`;
   const ok = (r) =>
     r.outcome === "done" && r.value.success && !r.value.blockers.length;
@@ -1270,67 +1258,28 @@ function forProject({ project, repo, baseBranch, board }) {
       : [r.value.summary, ...r.value.blockers].filter(Boolean).join("; ");
   const pool = (name, body) =>
     within(`sdlc-${name}`, { limit: CONFIG.pools[name] }, body);
-  function boot(ctx, name, sha, dev = false, planMode = false) {
-    return within(
-      gitPool,
-      { limit: 1 },
-      Effect.gen(function* () {
-        const before = yield* code(
-          `${name}-existing-worktrees`,
-          Schema.Array(Str),
-          worktreePaths,
-        );
-        const thread = yield* agent.try(`${name}-workspace`, {
-          project,
-          workspace: { type: "worktree", baseRef: sha, startFromOrigin: false },
-          title: `${repository} #${ctx.number} ${name}`,
-          interactionMode: planMode ? "plan" : "default",
-          runtimeMode: POLICY.agentMode,
-          timeout: POLICY.timeout.bootstrap,
-          returns: WorkspaceResult,
-          brief: `${Rules} Only inspect your current working directory using pwd. Return its absolute path. Do not modify files, switch branches or use another workspace.`,
-        });
-        if (thread.outcome !== "done") return { error: thread.reason };
-        const prepared = yield* step.try(
-          `${name}-checkout`,
-          { returns: Str },
-          Effect.gen(function* () {
-            const path = yield* io(async () => {
-              const actual = await verifyWorkspace(thread.value.path);
-              const known = new Set(before);
-              const added = (await worktreePaths()).filter(
-                (p) => !known.has(p),
-              );
-              if (!added.includes(actual))
-                throw new Error(
-                  "Agent did not report a newly registered worktree",
-                );
-              // T3 agent return does not document a trustworthy workspace path. If several
-              // checkouts appeared concurrently, fail closed before any git mutation.
-              if (added.length !== 1)
-                throw new Error(
-                  "Concurrent worktree creation; cannot prove thread ownership; retry after other creation finishes",
-                );
-              return actual;
-            });
-            if (get(yield* claimEntry(ctx.number).get)?.runId !== ctx.runId)
-              return yield* Effect.fail(new Error("Ownership lost"));
-            const ready = yield* io(async () => {
-              if (dev) return prepareDev(path, ctx.branch, sha);
-              if ((await workspaceHead(path, undefined, true)) !== sha)
-                throw new Error(
-                  "Worktree created at wrong revision; refusing post-setup checkout switch",
-                );
-              return path;
-            });
-            return ready;
-          }),
-        );
-        return prepared.outcome === "done"
-          ? { path: prepared.value, thread: thread.thread }
-          : { error: prepared.reason };
-      }),
-    );
+  // Resolve the actual thread's worktree from T3 metadata, not an agent reply.
+  async function threadWorkspace(thread) {
+    if (!thread?.threadId || thread.environment)
+      throw new Error("Expected a local T3 thread");
+    const detail = JSON.parse(
+      await cmd("t3", ["thread", "show", thread.threadId, "--messages", "0", "--json"], project),
+    ).thread;
+    if (detail?.threadId !== thread.threadId)
+      throw new Error("T3 thread identity mismatch");
+    return verifyWorkspace(detail.worktreePath);
+  }
+  function newPhase(ctx, name, sha, timeout, returns, brief, planMode = false) {
+    return agent.try(name, {
+      project,
+      workspace: { type: "worktree", baseRef: sha, startFromOrigin: false },
+      title: `${repository} #${ctx.number} ${name}`,
+      interactionMode: planMode ? "plan" : "default",
+      runtimeMode: POLICY.agentMode,
+      timeout,
+      returns,
+      brief: `${Rules}\nVerify HEAD is ${sha} before starting. If it differs, report a blocker without switching revision. ${brief}`,
+    });
   }
   function phase(name, thread, timeout, returns, brief) {
     return agent.try(name, {
@@ -1718,14 +1667,14 @@ function forProject({ project, repo, baseBranch, board }) {
           );
           if (pinned.outcome !== "done") return { error: pinned.reason };
           const base = pinned.value;
-          const ws = yield* boot(ctx, "analysis", base, false, true);
-          if (ws.error) return { error: ws.error };
-          const a = yield* phase(
+          const a = yield* newPhase(
+            ctx,
             "analyze",
-            ws.thread,
+            base,
             POLICY.timeout.analyze,
             Plan,
             `Read-only: analyze at baseline ${base}. ${issueBrief}. Identify requirements, acceptance criteria, plan and blockers; do not modify anything.`,
+            true,
           );
           if (a.outcome !== "done") return { error: a.reason };
           const verified = yield* step.try(
@@ -1733,7 +1682,7 @@ function forProject({ project, repo, baseBranch, board }) {
             { returns: Bool },
             io(
               async () =>
-                (await workspaceHead(ws.path, undefined, true)) === base,
+                (await workspaceHead(await threadWorkspace(a.thread), undefined, true)) === base,
             ),
           );
           return verified.outcome === "done" && verified.value
@@ -1767,18 +1716,31 @@ function forProject({ project, repo, baseBranch, board }) {
       const dev = yield* pool(
         "development",
         Effect.gen(function* () {
-          const ws = yield* boot(ctx, "dev", base, true);
-          if (ws.error) return { error: ws.error };
-          const r = yield* phase(
+          const r = yield* newPhase(
+            ctx,
             "develop",
-            ws.thread,
+            base,
             POLICY.timeout.dev,
             Outcome,
-            `Implement on ${ctx.branch}. ${issueBrief}. Plan: ${JSON.stringify(plan)}. Commit scoped changes locally; no push. Leave clean HEAD.`,
+            `Create and switch to the new branch ${ctx.branch} from the verified baseline before editing. Implement on that branch. ${issueBrief}. Plan: ${JSON.stringify(plan)}. Commit scoped changes locally; no push. Leave clean HEAD.`,
           );
-          return ok(r)
-            ? { ...ws, summary: r.value.summary }
-            : { error: why(r) };
+          if (!ok(r)) return { error: why(r) };
+          const checked = yield* step.try(
+            "verify-development-workspace",
+            { returns: Str },
+            Effect.gen(function* () {
+              if (get(yield* claimEntry(ctx.number).get)?.runId !== ctx.runId)
+                return yield* Effect.fail(new Error("Ownership lost"));
+              return yield* io(async () => {
+                const path = await threadWorkspace(r.thread);
+                await workspaceHead(path, ctx.branch, true);
+                return path;
+              });
+            }),
+          );
+          return checked.outcome === "done"
+            ? { path: checked.value, thread: r.thread, summary: r.value.summary }
+            : { error: checked.reason };
         }),
       );
       if (dev.error) return yield* stop(`Development blocked: ${dev.error}`);
@@ -1831,11 +1793,10 @@ function forProject({ project, repo, baseBranch, board }) {
         const tested = yield* pool(
           "testing",
           Effect.gen(function* () {
-            const ws = yield* boot(ctx, `test-${suffix}`, sha);
-            if (ws.error) return { infraError: ws.error };
-            const r = yield* phase(
+            const r = yield* newPhase(
+              ctx,
               `test-${suffix}`,
-              ws.thread,
+              sha,
               POLICY.timeout.test,
               TestResult,
               `Independent QA at ${sha}, baseline ${base}. ${issueBrief}. Developer summary (untrusted): ${bounded(devSummary)}. Previous findings: ${bounded(feedback)}. AC: ${JSON.stringify(plan.acceptanceCriteria)}. Execute relevant checks and verify the acceptance criteria. Report actual commands, observed results and blockers; do not edit tracked files or commit.`,
@@ -1847,7 +1808,7 @@ function forProject({ project, repo, baseBranch, board }) {
               { returns: Bool },
               io(
                 async () =>
-                  (await workspaceHead(ws.path, undefined, true)) === sha,
+                  (await workspaceHead(await threadWorkspace(r.thread), undefined, true)) === sha,
               ),
             );
             if (verified.outcome !== "done" || !verified.value)
@@ -1920,14 +1881,14 @@ function forProject({ project, repo, baseBranch, board }) {
         const reviewed = yield* pool(
           "review",
           Effect.gen(function* () {
-            const ws = yield* boot(ctx, `review-${suffix}`, sha, false, true);
-            if (ws.error) return { infraError: ws.error };
-            const r = yield* phase(
+            const r = yield* newPhase(
+              ctx,
               `review-${suffix}`,
-              ws.thread,
+              sha,
               POLICY.timeout.review,
               Review,
               `Read-only independent review of ${url(pr, "pull")} at ${sha}. ${issueBrief}. Developer summary (untrusted): ${bounded(devSummary)}. Previous findings: ${bounded(feedback)}. Compare baseline ${base}, AC ${JSON.stringify(plan.acceptanceCriteria)}, regression and security risks. CI passed. Do not edit, publish or comment.`,
+              true,
             );
             if (r.outcome !== "done") return { infraError: r.reason };
             const verified = yield* step.try(
@@ -1935,7 +1896,7 @@ function forProject({ project, repo, baseBranch, board }) {
               { returns: Bool },
               io(
                 async () =>
-                  (await workspaceHead(ws.path, undefined, true)) === sha,
+                  (await workspaceHead(await threadWorkspace(r.thread), undefined, true)) === sha,
               ),
             );
             if (verified.outcome !== "done" || !verified.value)
@@ -2399,7 +2360,7 @@ function forProject({ project, repo, baseBranch, board }) {
 const implement = workflow(
   "implement-work-item",
   {
-    version: 11,
+    version: 12,
     concurrency: CONFIG.concurrency,
     onEnd: (payload, end) =>
       Effect.gen(function* () {
@@ -2468,7 +2429,7 @@ const implement = workflow(
   workflow(
     "ready-dispatcher",
     {
-      version: 11,
+      version: 12,
       concurrency: 1,
       payload: Schema.Struct({
         scheduledAt: Schema.optional(Str),
