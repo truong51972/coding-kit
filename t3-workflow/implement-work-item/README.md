@@ -13,14 +13,17 @@ flowchart TD
     C -->|No| S
     C -->|Yes| A[Agent in native worktree]
     A --> L[Agent owns SDLC lifecycle]
-    L -->|Agent returns| H[Handoff and issue report]
+    L -->|Waiting for CI or background work| Q[Idle turn; retain run and slot]
+    Q -->|Watcher wakes same thread| L
+    L -->|Submit review-ready or blocked| H[Handoff and issue report]
     A -->|Interrupted or cancelled| F[Fallback issue comment]
+    Q -->|Timeout or interruption| F
     H --> E[End run]
     F --> E
     E -->|Observed non-Ready then Ready, or explicit requeue| R
 ```
 
-The workflow does not interpret plans, classify implementation blockers, run tests, poll CI, create PRs, merge, close issues, deploy, or change project status. The agent handles the actual SDLC and can delegate as appropriate. A completed T3 run means the agent returned, not that the issue is Done.
+The workflow does not interpret plans, classify implementation blockers, run tests, poll CI, create PRs, merge, close issues, deploy, or change project status. The agent handles the actual SDLC and can delegate as appropriate. The agent step uses native T3 `returns` and a 45-minute `quiet` period (with the existing two-hour attempt timeout). Ending a turn while waiting for CI does not complete the step. The watcher wakes the same thread; the agent verifies the latest PR head, fixes failures and submits `review-ready` or `blocked` only at handoff. Pending CI alone is not a blocker. The quiet period is the idle grace before T3 prompts for a result, not a CI deadline. A completed run records the submitted outcome and summary, not independent proof that the issue is Done.
 
 ## Setup and operation
 
@@ -29,7 +32,7 @@ The workflow does not interpret plans, classify implementation blockers, run tes
 - Copy `implement-work-item.ts` into the configured workflows directory (default `~/.t3/workflows/`). Stop scheduling old definitions and drain or cancel unfinished legacy runs before replacing them; do not load the old dispatcher alongside this one. The new workflow IDs are `work-item-dispatcher` and `work-item-agent`, both version 1, so old run journals are not reused. Inspect Ready items at cutover.
 - Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`.
 - Explicit requeue after inspection: `t3 workflow start work-item-dispatcher --input '{"requeue":{"repository":"owner/repo","issueNumber":42}}'`. The issue must be Ready and no previous implementation run may still be active. Do not start the worker directly.
-- A reservation prevents another dispatch while the issue remains Ready after a run ends. Observing it leave Ready rearms the reservation; bringing it back to Ready authorizes a new dispatch after prior runs end. A lost start acknowledgement reuses the same idempotency key. Idle ticks are skipped. Paused runs retain ownership.
+- A reservation prevents another dispatch while the issue remains Ready after a run ends. Observing it leave Ready rearms the reservation; bringing it back to Ready authorizes a new dispatch after prior runs end. A lost start acknowledgement reuses the same idempotency key. Idle ticks are skipped. Paused runs and active CI-waiting runs retain ownership and capacity.
 - The worker rechecks Ready immediately before handing off to the agent. The agent must verify and manage the authoritative project status and existing PRs before editing. This workflow is a single-server coordinator, not a cross-server lock.
 
 ## Reporting
@@ -45,4 +48,4 @@ node --experimental-strip-types --check t3-workflow/implement-work-item/implemen
 node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 ```
 
-The tests use a mocked T3/Effect and GitHub contract. Smoke-test the real T3 server, installed skill, worktree setup and one controlled Ready issue before enabling unattended dispatch.
+The tests use a mocked T3/Effect and GitHub contract, including a pending structured agent step, dispatch capacity and blocked handoff. Smoke-test the real T3 server, installed skill, worktree setup and one controlled Ready issue before enabling unattended dispatch. Verify that the run stays active after an idle turn with a CI watcher, wakes on CI failure or success, and releases its slot only after a valid handoff or interruption. Drain existing runs before replacing the definition; already completed runs are not reopened.
