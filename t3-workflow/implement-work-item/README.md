@@ -1,45 +1,48 @@
-# Implement work item
+# Ready work-item dispatch · V1
 
-T3 Code [v0.1.15](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md) · workflow V12. Automates implementation of Ready GitHub Project issues.
+T3 Code [v0.1.15](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md). One workflow dispatches Ready GitHub Project issues; one agent owns each dispatched issue and follows the repository instructions and `agentic-sdlc` skill.
 
 ## State machine
 
 ```mermaid
 flowchart TD
-    R[Ready] --> D{Dispatcher: capacity and ownership}
-    D -->|No actionable work| S[Skip tick]
-    D -->|Claim| A[In Progress: Analysis]
-    A -->|Ready to implement| I[Development]
-    I --> T[Testing]
-    T -->|Pass| P[Publish PR]
-    P --> C[CI]
-    C -->|Pass| V[Review]
-    T -->|Fixable failure| F{Fix budget left?}
-    C -->|Fixable failure| F
-    V -->|Changes requested| F
-    F -->|Yes| X[Fix in development thread]
-    X --> T
-    V -->|Approved; final checks pass| H[In Review]
-    H -->|Default| M[Complete run; manual merge]
-    H -->|Auto merge enabled| G{Human approval}
-    G -->|Approved; checks pass| Z[Merge PR; complete run]
-    G -->|Rejected or timed out| B[Blocked or Backlog]
-    A -->|Blocker| B
-    F -->|No| B
-    I -->|Terminal failure| B
-    B -->|Deliberate requeue| R
+    R[Ready issue] --> D{Dispatcher: capacity and reservation}
+    D -->|Already dispatched or active| S[Skip]
+    D -->|New reservation| W[Start one agent run]
+    W --> C{Still Ready and reservation owned?}
+    C -->|No| S
+    C -->|Yes| A[Agent in native worktree]
+    A --> L[Agent owns SDLC lifecycle]
+    L -->|Agent returns| H[Handoff and issue report]
+    A -->|Interrupted or cancelled| F[Fallback issue comment]
+    H --> E[End run]
+    F --> E
+    E -->|Observed non-Ready then Ready, or explicit requeue| R
 ```
 
-- Other terminal failures after claiming the issue also return it to Blocked (if available) or Backlog; preserve any published PR. Paused runs keep ownership until resolved.
-- Idle ticks are hidden; pre-claim transient failures can retry within a bounded budget. No automatic issue closure or deployment.
-- Each phase starts directly in a native T3 worktree. The workflow resolves the path using T3 thread metadata and checks Git revision/branch; fixes reuse the development thread.
+The workflow does not interpret plans, classify implementation blockers, run tests, poll CI, create PRs, merge, close issues, deploy, or change project status. The agent handles the actual SDLC and can delegate as appropriate. A completed T3 run means the agent returned, not that the issue is Done.
 
-## Setup
+## Setup and operation
 
-- Configure `CONFIG.projects`, dispatch interval and concurrency. The T3 server needs Git, authenticated `gh` and `t3` CLI access to the same local server.
-- Copy only `implement-work-item.ts` into `~/.t3/workflows/` (or `T3CODE_WORKFLOWS`). Drain unfinished old runs or retain their definitions before replacing the file.
-- Manual tick: `t3 workflow start ready-dispatcher --input '{}'`. A 500-row history may be truncated: inspect before requeueing. Use trusted issues and scoped credentials; enable `developmentLink` only after checking auto-close policy.
+- Configure `CONFIG.projects` with registered primary repository roots. If multiple linked GitHub Projects have a Ready status, use `{ path: "/path/to/repo", boardId: "PVT_..." }`. Configure the Ready status, interval, agent timeout and concurrency as needed.
+- The T3 server needs Git, authenticated `gh`, native worktree support, and a project configured with a suitable coding agent. Install the `agentic-sdlc` skill for that agent and ensure its workspace setup provides required local configuration.
+- Copy `implement-work-item.ts` into the configured workflows directory (default `~/.t3/workflows/`). Stop scheduling old definitions and drain or cancel unfinished legacy runs before replacing them; do not load the old dispatcher alongside this one. The new workflow IDs are `work-item-dispatcher` and `work-item-agent`, both version 1, so old run journals are not reused. Inspect Ready items at cutover.
+- Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`.
+- Explicit requeue after inspection: `t3 workflow start work-item-dispatcher --input '{"requeue":{"repository":"owner/repo","issueNumber":42}}'`. The issue must be Ready and no previous implementation run may still be active. Do not start the worker directly.
+- A reservation prevents another dispatch while the issue remains Ready after a run ends. Observing it leave Ready rearms the reservation; bringing it back to Ready authorizes a new dispatch after prior runs end. A lost start acknowledgement reuses the same idempotency key. Idle ticks are skipped. Paused runs retain ownership.
+- The worker rechecks Ready immediately before handing off to the agent. The agent must verify and manage the authoritative project status and existing PRs before editing. This workflow is a single-server coordinator, not a cross-server lock.
+
+## Reporting
+
+The agent comments on the originating issue with its actual phase, completed work, validation evidence, pending criteria, blockers, PR link, verified status and next action. It must distinguish implementation readiness from downstream deployment requirements. Never claim issue completion based on a PR alone.
+
+If the agent is interrupted, the workflow publishes an idempotent fallback report with the known handoff state, run ID, impact and recovery guidance. It does not invent evidence or publish raw tool/agent output, and does not move the issue to Backlog. Inspect the original run and existing work before requeueing. Failures before the worker has recorded an authorized handoff may require inspection in T3 rather than an issue comment.
 
 ## Tests
 
-CI: `node --test t3-workflow/implement-work-item/tests/workflow.test.mjs`. Tests mock T3/Effect; smoke-test the actual server separately.
+```bash
+node --experimental-strip-types --check t3-workflow/implement-work-item/implement-work-item.ts
+node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
+```
+
+The tests use a mocked T3/Effect and GitHub contract. Smoke-test the real T3 server, installed skill, worktree setup and one controlled Ready issue before enabling unattended dispatch.
