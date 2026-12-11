@@ -1,6 +1,3 @@
-// T3 V10: stabilization release. Drain earlier runs before replacing V9. Both definitions are version 10.
-// Repository setup and validation belong to repository instructions, native workspace setup, and CI.
-// T3 globals: Effect, Schema, Option. No shell interpolation of agent data.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { realpath } from "node:fs/promises";
@@ -2160,22 +2157,16 @@ function forProject({ project, repo, baseBranch, board }) {
   // Dispatcher: explicit durable lifecycle, legacy migration, bounded preclaim retry.
   function issueHistory(n) {
     return Effect.gen(function* () {
-      const all = [];
-      let before;
-      for (; ;) {
-        const page = yield* runs({
-          workflow: "implement-work-item",
-          subject: url(n),
-          limit: 500,
-          ...(before ? { before } : {}),
-        });
-        all.push(...page);
-        if (page.length < 500) return all;
-        const next = page[page.length - 1].id;
-        if (next === before)
-          yield* Effect.fail(new Error("Run history pagination stalled"));
-        before = next;
-      }
+      const history = yield* runs({
+        workflow: "implement-work-item",
+        subject: url(n),
+      });
+      // T3 v0.1.15 returns at most 500 rows without pagination.
+      if (history.length >= 500)
+        return yield* Effect.fail(
+          new Error("Run history may be truncated; inspect before requeue"),
+        );
+      return history;
     });
   }
   function dispatch(n, tick, requeue = false) {
@@ -2408,7 +2399,7 @@ function forProject({ project, repo, baseBranch, board }) {
 const implement = workflow(
   "implement-work-item",
   {
-    version: 10,
+    version: 11,
     concurrency: CONFIG.concurrency,
     onEnd: (payload, end) =>
       Effect.gen(function* () {
@@ -2477,7 +2468,7 @@ const implement = workflow(
   workflow(
     "ready-dispatcher",
     {
-      version: 10,
+      version: 11,
       concurrency: 1,
       payload: Schema.Struct({
         scheduledAt: Schema.optional(Str),
@@ -2507,7 +2498,6 @@ const implement = workflow(
             total += (yield* runs({
               workflow: "implement-work-item",
               status,
-              limit: 500,
             })).length;
           return total;
         }),
