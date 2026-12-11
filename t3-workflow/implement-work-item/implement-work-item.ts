@@ -23,7 +23,7 @@ const CONFIG = {
   // Optional {path, boardId} selector only when discovery is ambiguous.
   projects: ["/home/truong51972/projects/Omni-Agent"],
   autoDispatch: true,
-  interval: "2 minutes",
+  interval: "1 minutes",
   concurrency: 3,
   pools: { analysis: 2, development: 1, testing: 1, review: 2 },
   maxFixes: 2,
