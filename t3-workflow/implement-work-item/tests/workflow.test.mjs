@@ -20,6 +20,7 @@ function setup() {
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
   let ready = [n], failStart = false, failAgent = false;
+  let agentValue = { outcome: "review-ready", summary: "Agent report posted" }, pendingAgent;
   const option = value => value === undefined ? { none: true } : { value };
   const store = {
     entry: key => ({
@@ -34,7 +35,9 @@ function setup() {
     }),
     entries: prefix => op(() => [...data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
   };
-  const Schema = new Proxy({}, { get: () => () => ({}) });
+  const Schema = new Proxy({ Struct: fields => fields, Literal: (...values) => values }, {
+    get: (target, key) => target[key] ?? (() => ({})),
+  });
   const Effect = { gen: f => f(), fn: f => f, tryPromise: ({ try: fn, catch: recover }) => op(async () => {
     try { return await fn(); } catch (e) { throw recover(e); }
   }) };
@@ -64,9 +67,15 @@ function setup() {
       if (failStart) { failStart = false; throw Error("Lost start acknowledgement"); }
       return { runId: id };
     }),
-    agent: { try: (name, opts) => op(() => {
+    agent: { try: (name, opts) => op(async () => {
       agentCalls.push({ name, opts });
-      return failAgent ? { outcome: "failed", reason: "private password=secret" } : { outcome: "done", value: "Agent report posted" };
+      if (failAgent) return { outcome: "failed", reason: "private password=secret" };
+      if (pendingAgent) {
+        pendingAgent.enter();
+        // Model T3 keeping a structured step open across idle turns.
+        if (opts.returns && opts.quiet) agentValue = await pendingAgent.result;
+      }
+      return { outcome: "done", value: agentValue };
     }) },
   };
   const execute = async (file, args, opts) => {
@@ -97,7 +106,15 @@ function setup() {
   const dispatcher = defs.find(d => d.name === "work-item-dispatcher");
   const end = id => Object.assign(history.find(r => r.id === id), { status: "stopped", endedAt: "2026-12-11T10:00:00Z" });
   return { api, worker, dispatcher, repo, n, url, reg, data, history, started, agentCalls, comments, commands, end,
-    setReady: value => { ready = value; }, loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; } };
+    setReady: value => { ready = value; }, loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; },
+    setAgentValue: value => { agentValue = value; },
+    holdAgent: () => {
+      let enter, submit;
+      const entered = new Promise(resolve => { enter = resolve; });
+      const result = new Promise(resolve => { submit = resolve; });
+      pendingAgent = { enter, result };
+      return { entered, submit };
+    } };
 }
 
 test("version 1 uses new workflow IDs and one agent worker", () => {
@@ -153,25 +170,71 @@ test("truncated issue history fails closed", async () => {
   assert.equal(s.started.length, 0);
 });
 
-test("worker receives one unstructured agent brief in a native worktree", async () => {
+test("worker receives one agent brief with an explicit completion contract in a native worktree", async () => {
   const s = setup();
   await run(s.api.dispatch(s.reg, s.n, "tick"));
   const { id, payload } = s.started[0];
   const result = await run(s.worker.body(payload, { id }));
-  assert.equal(result.outcome, "agent-returned");
+  assert.equal(result.outcome, "review-ready");
+  assert.equal(result.summary, "Agent report posted");
   assert.equal(s.agentCalls.length, 1);
   const { opts } = s.agentCalls[0];
   assert.equal(opts.workspace.type, "worktree");
   assert.equal(opts.workspace.baseRef, "origin/main");
   assert.equal(opts.workspace.startFromOrigin, true);
   assert.equal(opts.interactionMode, "default");
-  assert.equal(opts.returns, undefined);
+  assert.equal(opts.timeout, "2 hours");
+  assert.equal(opts.quiet, "45 minutes");
+  assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked"]);
+  assert.ok(opts.returns.summary);
+  assert.match(opts.brief, /end your turn without submitting the workflow result/);
+  assert.match(opts.brief, /pending CI alone is not a blocker/);
   assert.match(opts.brief, /agentic-sdlc/);
   assert.match(opts.brief, /deployment checks/);
   assert.ok(opts.brief.includes(s.url));
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   assert.equal(s.comments.length, 0);
   assert.ok(!s.commands.some(c => c.args.includes("mutation") || c.args[0] === "push"));
+});
+
+test("waiting for CI retains ownership and capacity until the agent submits", async () => {
+  const s = setup();
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  const gate = s.holdAgent();
+  let finished = false;
+  const workerRun = run(s.worker.body(payload, { id })).then(result => {
+    finished = true;
+    return result;
+  });
+  await gate.entered;
+  // Simulate T3's active worker while the conversation is idle.
+  s.history[0].status = "waiting";
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual", true)), false);
+  s.setReady([42, 43, 44, 45]);
+  const dispatched = await run(s.dispatcher.body({}, { id: "next-tick" }));
+  assert.equal(dispatched.length, 2);
+  assert.equal(finished, false);
+  assert.ok(s.data.has("work-item-dispatch/v1/execution/" + id));
+  gate.submit({ outcome: "review-ready", summary: "CI passed after fix" });
+  const result = await workerRun;
+  assert.equal(result.outcome, "review-ready");
+  assert.equal(result.summary, "CI passed after fix");
+  assert.equal(s.agentCalls.length, 1);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
+});
+
+test("a genuine blocked handoff preserves the submitted outcome", async () => {
+  const s = setup();
+  s.setAgentValue({ outcome: "blocked", summary: "Missing required authorization" });
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  const result = await run(s.worker.body(payload, { id }));
+  assert.equal(result.outcome, "blocked");
+  assert.equal(result.summary, "Missing required authorization");
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  assert.equal(s.comments.length, 0);
 });
 
 test("worker skips an item that leaves Ready before agent starts", async () => {
