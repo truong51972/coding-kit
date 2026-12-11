@@ -1,0 +1,28 @@
+name: T3 workflow tests
+
+on:
+  pull_request:
+    paths:
+      - "t3-workflow/**"
+      - ".github/workflows/t3-workflow.yml"
+  push:
+    branches: [main]
+    paths:
+      - "t3-workflow/**"
+      - ".github/workflows/t3-workflow.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Parse workflow
+        run: node --experimental-strip-types --check t3-workflow/implement-work-item/implement-work-item.ts
+      - name: Run T3 v0.1.15 contract and regression tests
+        run: node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
