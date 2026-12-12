@@ -21,6 +21,50 @@ permission or safety boundaries.
 - Use one authoritative status and native synchronization where configured;
   do not maintain a second independent lifecycle.
 
+## Backlog authoring and property import
+
+Use these issue-body sections: Objective, Scope, Expected, Acceptance criteria,
+and (only if native metadata cannot be set directly) Backlog Properties.
+Include exclusions and implementation constraints in Scope; use native
+dependencies for actual prerequisites, not for priority or suggested ordering.
+Do not use separate Dependencies and exclusions or Planning sections.
+
+Prefer setting and verifying native fields directly. When the client lacks
+the necessary write capability and the registered coordinator supports import,
+append only pending properties using this exact Markdown contract (omit unused
+lines and the Relationships heading when empty):
+
+```markdown
+## Backlog Properties
+
+- Type: Task
+- Priority: P1
+
+### Relationships
+
+- Blocked by: #224, #227
+- Blocking: #229
+- Parent issue: #220
+- Sub-issues: #231, #232
+```
+
+Use actual enabled issue type and Project single-select Priority option names.
+References are same-repository issue numbers, not database IDs or PRs.
+Blocked by means the current issue depends on the referenced issues; Blocking
+is the inverse. Parent issue is singular; Sub-issues is its inverse.
+Do not declare both directions redundantly. Declare only genuine relationships.
+Status, assignees, labels, milestones, iteration, size and estimate are not
+part of this import contract; manage them through native tools as applicable.
+Do not use the section to authorize dispatch or other lifecycle transitions.
+
+The coordinator imports trusted pending metadata on open registered Project
+items in Backlog, Ready or Blocked, before dispatch. It verifies native writes
+and consumes successful entries, keeping failures pending. Native properties
+remain authoritative; never recreate already-consumed metadata. Resolve any
+conflict or import failure before implementation. If the issue is not yet on
+the registered board, arrange for it to be added through native automation or
+an authorized user. Keep new items in Backlog until approved.
+
 ## Mandatory work-item lifecycle
 
 For work-item implementation, execute these gates using the authoritative
