@@ -379,7 +379,12 @@ workflow(DISPATCHER, {
       if (capacity <= 0) break;
       const n = item.issueNumber;
       const result = yield* step.try(`dispatch-${reg.repo}-${n}`, { returns: Str }, dispatch(reg, item, run.id));
-      if (result.outcome !== "done") out.push({ repository: reg.repo, issueNumber: n, error: "Dispatch failed; reservation retained" });
+      if (result.outcome !== "done") {
+        // A start may have succeeded despite a lost acknowledgement. Budget
+        // the slot conservatively until the next capacity scan.
+        capacity--;
+        out.push({ repository: reg.repo, issueNumber: n, error: "Dispatch failed; reservation retained" });
+      }
       else if (result.value === "started") { capacity--; out.push({ repository: reg.repo, issueNumber: n, from: item.status }); }
     }
   }
