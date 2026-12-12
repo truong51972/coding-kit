@@ -1,4 +1,4 @@
-// Mock the T3 v0.1.15 contract; real-server smoke testing is separate.
+// Mock the T3 v0.1.16 contract; real-server smoke testing is separate.
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -37,7 +37,8 @@ function setup() {
     project: { id: "board", closed: false },
   });
   const threads = new Map(), sent = [], issueCommentRows = new Map(), prRows = new Map();
-  let loseSend = false, hideSend = false;
+  let loseSend = false, hideSend = false, questionAtSend = false;
+  const mockEnv = {T3_DISPATCH_MCP_ENDPOINT:"http://localhost:3773/mcp", T3_DISPATCH_MCP_AUTHORIZATION:"Bearer mock"};
   const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
     pendingRequestCount:0,activeRunId:null,archived:false,settled:false,snoozed:false,
     pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[]});
@@ -73,17 +74,34 @@ function setup() {
     skip: reason => op(() => { throw Error("SKIP: " + reason); }),
     stop: reason => op(() => { throw Error("STOP: " + reason); }),
     runs: filters => op(() => {
-      for (const key of Object.keys(filters)) assert.ok(["workflow", "subject", "status"].includes(key));
-      return history.filter(r => (!filters.workflow || filters.workflow === r.workflow)
+      for (const key of Object.keys(filters)) assert.ok(["workflow", "subject", "status", "limit", "before"].includes(key));
+      const matches = history.filter(r => (!filters.workflow || filters.workflow === r.workflow)
         && (!filters.subject || filters.subject === r.subject)
-        && (!filters.status || filters.status === r.status)).slice(0, 500);
+        && (!filters.status || filters.status === r.status));
+      const offset = filters.before ? matches.findIndex(r=>r.id===filters.before)+1 : 0;
+      if (filters.before) assert.ok(offset>0);
+      return matches.slice(offset,offset+(filters.limit??500));
     }),
   };
 
   const execute = async (file, args, opts) => {
     commands.push({ file, args });
     let value;
-    if (file === "t3") {
+    if (file === "t3" && args[0] === "acp-mcp-call") {
+      assert.equal(args[1],"t3_thread_send");
+      assert.equal(opts.env.T3_ACP_MCP_ENDPOINT,"http://localhost:3773/mcp");
+      assert.equal(opts.env.T3_ACP_MCP_AUTHORIZATION,"Bearer mock");
+      const {threadId,message,mode}=JSON.parse(args[2]);
+      assert.equal(mode,"queue");
+      const thread=threads.get(threadId);
+      if(!thread) throw Error("Missing thread");
+      if(questionAtSend) { questionAtSend=false; thread.pendingRequestCount=1; }
+      sent.push({id:threadId,message});
+      if(!hideSend) thread.messages.push({role:"user",text:message});
+      if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
+      value={structuredContent:{threadId,messageId:"message"+sent.length,delivery:"queued"}};
+    } else if (file === "t3") {
+      assert.equal(opts.env.T3_DISPATCH_MCP_AUTHORIZATION,undefined);
       const action=args[1];
       assert.equal(args.at(-1),"--json");
       if(action==="list") value=[...threads.values()];
@@ -101,12 +119,7 @@ function setup() {
         if(!thread) throw Error("Missing thread");
         value={thread,messages:args.includes("50")?thread.messages:[],error:null};
       } else if(action==="send") {
-        const thread=threads.get(args[2]);
-        if(!thread) throw Error("Missing thread");
-        sent.push({id:args[2],message:args[3]});
-        if(!hideSend) thread.messages.push({role:"user",text:args[3]});
-        if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
-        value={threadId:args[2],messageId:"message"+sent.length,delivery:"queued"};
+        throw Error("Unsafe CLI thread send must never be used");
       }
     } else if (file === "git") {
       if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
@@ -190,7 +203,7 @@ function setup() {
     return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
   };
   const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
-    execFile: () => {}, promisify: () => execute, realpath: async p => p, delay: async ms => { delays.push(ms); }, process, console });
+    execFile: () => {}, promisify: () => execute, realpath: async p => p, delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,
@@ -203,6 +216,8 @@ function setup() {
     },
     prRows,
     loseSend: hidden=>{loseSend=true;hideSend=!!hidden;},
+    questionAtSend: ()=>{questionAtSend=true;},
+    disableTransport: ()=>{delete mockEnv.T3_DISPATCH_MCP_AUTHORIZATION;},
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
     setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
     setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents, depMap,
@@ -259,6 +274,33 @@ test("legacy active worker prevents new native launch",async()=>{
   const s=setup();s.history.push({id:"old",workflow:"work-item-agent",status:"waiting"});
   await assert.rejects(s.tick("first"),/No actionable/);
   assert.equal(s.started.length,0);
+});
+test("legacy history beyond 500 completed runs does not block dispatch",async()=>{
+  const s=setup();
+  for(let i=0;i<501;i++) s.history.push({id:"old"+i,workflow:"work-item-agent",subject:s.url,status:"completed",endedAt:"now"});
+  await s.tick("first");
+  assert.equal(s.started.length,1);
+});
+test("legacy history pagination preserves an unresolved old run",async()=>{
+  const s=setup();
+  for(let i=0;i<501;i++) s.history.push({id:"old"+i,workflow:"work-item-agent",subject:s.url,status:"completed",endedAt:"now"});
+  s.history.push({id:"unresolved",workflow:"work-item-agent",subject:s.url,status:"stopped"});
+  await s.tick("first");
+  assert.equal(s.started.length,0);
+});
+test("queue delivery cannot auto-answer a question appearing after the read",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.questionAtSend();
+  await s.tick("second");
+  assert.equal(s.threads.get("thread1").pendingRequestCount,1);
+  assert.equal(s.sent.length,1);
+  assert.equal(s.commands.filter(c=>c.file==="t3"&&c.args[0]==="thread"&&c.args[1]==="send").length,0);
+});
+test("missing MCP transport leaves the event and mapping unreserved",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.disableTransport();
+  const result=await s.tick("second");
+  assert.equal(result[0].error,"delivery-transport-required");
+  assert.equal(s.sent.length,0);
+  assert.equal(s.state(42).pendingDelivery,undefined);
 });
 test("closed dependency resumes same native thread and same blocker set does not loop",async()=>{
   const s=setup();await s.tick("first");
