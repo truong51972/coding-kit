@@ -36,7 +36,7 @@ function setup() {
     content: issue(number),
     project: { id: "board", closed: false },
   });
-  let agentValue = { outcome: "review-ready", summary: "Agent report posted" }, pendingAgent;
+  let agentValue = { outcome: "review-ready", summary: "Agent report posted" }, pendingAgent, agentStatus;
   const option = value => value === undefined ? { none: true } : { value };
   const store = {
     entry: key => ({
@@ -91,7 +91,10 @@ function setup() {
         // Model T3 keeping a structured step open across idle turns.
         if (opts.returns && opts.quiet) agentValue = await pendingAgent.result;
       }
-      statuses.set(Number(opts.title.split("#").at(-1)), agentValue.outcome === "blocked" ? "Blocked" : "In Review");
+      // Reject unsupported submissions rather than letting the mock bypass the native schema.
+      if (!opts.returns.outcome.includes(agentValue.outcome) || typeof agentValue.summary !== "string")
+        return { outcome: "failed", reason: "Invalid structured result" };
+      statuses.set(Number(opts.title.split("#").at(-1)), agentStatus ?? (agentValue.outcome === "blocked" ? "Blocked" : agentValue.outcome === "failed" ? "In Progress" : "In Review"));
       return { outcome: "done", value: agentValue };
     }) },
   };
@@ -199,6 +202,7 @@ function setup() {
     failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
     loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; },
     setAgentValue: value => { agentValue = value; },
+    setAgentStatus: value => { agentStatus = value; },
     holdAgent: () => {
       let enter, submit;
       const entered = new Promise(resolve => { enter = resolve; });
@@ -346,7 +350,7 @@ test("worker receives one agent brief with an explicit completion contract in a 
   assert.equal(opts.interactionMode, "default");
   assert.equal(opts.timeout, "2 hours");
   assert.equal(opts.quiet, "45 minutes");
-  assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked"]);
+  assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked", "failed"]);
   assert.ok(opts.returns.summary);
   assert.match(opts.brief, /end your turn without submitting the workflow result/);
   assert.match(opts.brief, /pending CI alone is not a blocker/);
@@ -398,6 +402,57 @@ test("a genuine blocked handoff preserves the submitted outcome", async () => {
   assert.equal(result.summary, "Missing required authorization");
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   assert.equal(s.comments.length, 0);
+});
+
+test("billing blocker without a dependency is accepted and requires manual recovery", async () => {
+  const s = setup();
+  s.setAgentValue({ outcome: "blocked", summary: "Hosted CI denied by billing limit" });
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  const result = await run(s.worker.body(payload, { id }));
+  assert.equal(result.outcome, "blocked");
+  assert.equal(s.status(s.n), "Blocked");
+  assert.equal(s.depMap.get(s.n), undefined);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  s.end(id);
+  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  assert.equal(s.started.length, 1);
+  assert.equal(s.comments.length, 0);
+});
+
+for (const status of ["In Progress", "Blocked"]) test("failed result preserves " + status + " for recovery", async () => {
+  const s = setup();
+  s.setAgentValue({ outcome: "failed", summary: "Unable to finish validation after investigation" });
+  s.setAgentStatus(status);
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  const result = await run(s.worker.body(payload, { id }));
+  assert.equal(result.outcome, "failed");
+  assert.equal(s.status(s.n), status);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  s.end(id);
+  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  assert.equal(s.started.length, 1);
+  assert.equal(s.comments.length, 0);
+  assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
+});
+
+test("blocked submission still requires verified Blocked status", async () => {
+  const s = setup();
+  s.setAgentValue({ outcome: "blocked", summary: "Permission denied" });
+  s.setAgentStatus("In Progress");
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  await assert.rejects(run(s.worker.body(payload, { id })), /Agent handoff status not verified/);
+  assert.equal(s.status(s.n), "In Progress");
+});
+
+test("unsupported terminal result is rejected by the schema-aware mock", async () => {
+  const s = setup();
+  s.setAgentValue({ outcome: "done", summary: "Incorrect result" });
+  await run(s.api.dispatch(s.reg, s.n, "tick"));
+  const { id, payload } = s.started[0];
+  await assert.rejects(run(s.worker.body(payload, { id })), /Agent execution interrupted/);
 });
 
 test("worker skips an item that leaves Ready before agent starts", async () => {
