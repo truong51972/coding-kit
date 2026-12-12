@@ -569,3 +569,29 @@ test("a queued worker rechecks pending inverse metadata before claim", async () 
   assert.equal(s.agentCalls.length,0);
   assert.equal(s.status(42),"Ready");
 });
+
+test("cleanup preserves non-metadata sections and whitespace", () => {
+  const s = setup();
+  const before = "## Objective\r\n\r\nKeep this.  \r\n\r\n";
+  const after = "## Notes\r\n\r\nPreserve this too.  \r\n\r\n";
+  const body = before + "## Backlog Properties\r\n\r\n- Type: Task\r\n\r\n" + after;
+  const parsed = s.api.parseBacklogProperties(body);
+  assert.equal(s.api.remainingBody(parsed,new Set(["Type"]),body),before+after);
+});
+
+test("failed body cleanup retries without repeating a verified native mutation", async () => {
+  const s = setup();
+  s.setReady([42,43]);
+  s.setBody(42,properties("### Relationships","- Blocked by: #43"));
+  s.failProperty("body");
+  const first = await run(s.dispatcher.body({}, {id:"first"}));
+  assert.match(first[0].error,/cleanup not verified/);
+  assert.equal(s.depMap.get(42).length,1);
+  assert.match(s.body(42),/Backlog Properties/);
+  assert.equal(s.started.length,0);
+  s.failProperty("");
+  await run(s.dispatcher.body({}, {id:"retry"}));
+  assert.equal(s.depMap.get(42).length,1);
+  assert.doesNotMatch(s.body(42),/Backlog Properties/);
+  assert.equal(s.commands.filter(c=>c.args.some(a=>a.includes("addBlockedBy(input:"))).length,1);
+});
