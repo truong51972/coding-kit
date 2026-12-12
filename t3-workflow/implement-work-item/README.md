@@ -1,6 +1,6 @@
 # Stateful native work-item dispatcher · V2
 
-T3 Code [v0.1.15 workflow SDK](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md) and [thread CLI](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/cli/thread.ts). GitHub owns work-item status, T3 owns execution, and this workflow owns dispatch and event routing.
+T3 Code [v0.1.16 workflow SDK](https://github.com/pingdotgg/t3code/blob/v0.1.16/skills/t3-workflows/SKILL.md) and [thread CLI](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/cli/thread.ts). GitHub owns work-item status, T3 owns execution, and this workflow owns dispatch and event routing.
 
 ## Flow
 
@@ -28,7 +28,7 @@ flowchart TD
 One short-lived dispatcher, no worker agent workflow, no structured result schema,
 no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
 subagents, worktree setup, permissions and native watcher behavior remain native.
-Start and send omit `--wait`; sending queues without interrupting the current turn.
+Start omits `--wait`; event delivery uses native MCP `t3_thread_send` with `mode: queue`, never the v0.1.16 CLI `thread send` (which can answer pending agent questions).
 
 | Event | Owner / behavior |
 | --- | --- |
@@ -68,7 +68,7 @@ bots, including Soren, are ignored by dispatcher. The existing property-import
 author allowlist is independent. GitHub comments posted by a connector using
 the same human account remain indistinguishable from that account's own comments.
 
-T3 0.1.15 [PR watcher source](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/orchestration-v2/pullRequestWatch.ts)
+T3 0.1.16 [PR watcher source](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/orchestration-v2/pullRequestWatch.ts)
 filters remarks from the authenticated viewer (or PR author as fallback).
 Therefore `routeHumanPrFeedback: true` is the default for a human-authenticated
 T3 host. Dispatcher handles only human remarks on native-linked PRs in the
@@ -218,6 +218,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   guard is respected. V1 thread mappings are not silently inferred. For
   existing work in progress, finish the old native conversation or reconcile
   its ownership manually before making it Ready.
+- Configure a local, explicitly authorized MCP client for event delivery. Set `T3_DISPATCH_MCP_ENDPOINT` (the running server's `/mcp` URL) and `T3_DISPATCH_MCP_AUTHORIZATION` (its Bearer authorization header) in the T3 server process environment, not in the workflow file, GitHub, or the workflow store. Use credentials authorized to send to these threads. The dispatcher passes them only to the native `t3 acp-mcp-call` helper. No automatic credential issuance or fallback to `t3 thread send`. Without both values, new native starts still work, but event delivery reports `delivery-transport-required` before claiming an existing item or reserving a message; configure the transport and retry the next tick. Verify this on your host before enabling unattended dispatch.
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
   `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
@@ -238,5 +239,5 @@ node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 Mocked tests cover metadata import and native dependency checks, persistent
 launch/resume, capacity, old worker protection, missing acknowledgement,
 replayed delivery, human/bot comment routing including linked PR reviews,
-pending input and idle reminder guards. Live T3 v0.1.15, GHA installation,
+pending input and idle reminder guards, paginated legacy history, and a pending-question race during native MCP queue delivery. Live T3 v0.1.16, GHA installation,
 native watcher identity and deployment-event integration are separate checks.

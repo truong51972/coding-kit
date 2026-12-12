@@ -15,7 +15,7 @@ const CONFIG = {
   // Only trusted human GitHub account IDs (not display names or comment markers).
   commentAuthorIds: [125521466],
   agentProfile: "soren",
-  // T3 0.1.15 ignores remarks by its authenticated viewer. Keep this on
+  // T3 0.1.16 ignores remarks by its authenticated viewer. Keep this on
   // for owner-authenticated T3; disable when native viewer is the agent.
   routeHumanPrFeedback: true,
   backlogStatus: "Backlog",
@@ -100,12 +100,15 @@ async function mutateAndVerify(write, read, accept, reason) {
     throw error;
   }
 }
-async function cmd(file, args, cwd) {
+async function cmd(file, args, cwd, extraEnv = {}) {
   // No shell interpolation or raw stderr in public comments.
+  const env = { ...process.env };
+  delete env.T3_DISPATCH_MCP_ENDPOINT;
+  delete env.T3_DISPATCH_MCP_AUTHORIZATION;
   try {
     const { stdout } = await exec(file, args, {
       cwd, timeout: 60000, maxBuffer: 8 * 1024 * 1024,
-      env: { ...process.env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
+      env: { ...env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0", ...extraEnv },
     });
     return stdout.trim();
   } catch (error) {
@@ -578,6 +581,21 @@ const validId = n => Number.isSafeInteger(n) && n > 0;
 const validThreadId = id => typeof id === "string" && id.length > 0 && id.length <= 256;
 const native = async (reg, args) => JSON.parse(await cmd("t3", ["thread", ...args, "--json"], reg.project));
 const listThreads = reg => native(reg, ["list", "--project", reg.project]);
+// v0.1.16's thread send CLI answers pending questions before sending a turn.
+// Use the native MCP queue operation instead; never fall back to the CLI.
+function deliveryTransport() {
+  const endpoint = process.env.T3_DISPATCH_MCP_ENDPOINT;
+  const authorization = process.env.T3_DISPATCH_MCP_AUTHORIZATION;
+  return endpoint && authorization ? {
+    T3_ACP_MCP_ENDPOINT: endpoint, T3_ACP_MCP_AUTHORIZATION: authorization,
+  } : null;
+}
+async function queueMessage(reg, threadId, message, transport) {
+  const response = JSON.parse(await cmd("t3", ["acp-mcp-call", "t3_thread_send",
+    JSON.stringify({threadId, message, mode:"queue"})], reg.project, transport));
+  if (response.isError || !response.structuredContent) throw new Error("Native queue request failed");
+  return response.structuredContent;
+}
 async function readThread(reg, threadId, messages = 0) {
   const result = await native(reg, ["show", threadId, "--messages", String(messages)]);
   if (result.thread?.threadId !== threadId || !Number.isSafeInteger(result.thread.pendingRequestCount))
@@ -672,9 +690,19 @@ function launch(reg,item,tickId) {
     if (get(yield* cell.get)) return "tracked";
     const legacy = get(yield* legacyEntry(reg.repo,n).get);
     if (legacy && !legacy.runId) return "legacy-reservation";
-    const history = yield* runs({subject: issueUrl(reg.repo,n)});
-    if (history.length >= 500 || history.some(r => ["work-item-agent","implement-work-item"].includes(r.workflow) && !r.endedAt))
-      return "legacy-active";
+    // The SDK supports pagination since v0.1.16. Only legacy histories matter.
+    for (const workflow of ["work-item-agent","implement-work-item"]) {
+      let before;
+      for (;;) {
+        const page = yield* runs({workflow, subject:issueUrl(reg.repo,n), limit:500,
+          ...(before ? {before} : {})});
+        if (page.some(r => !r.endedAt)) return "legacy-active";
+        if (page.length < 500) break;
+        const cursor = page.at(-1)?.id;
+        if (!cursor || cursor === before) throw new Error("Invalid workflow history cursor");
+        before = cursor;
+      }
+    }
     const oldGuard = get(yield* legacyGuard(reg.repo,n).get);
     if (norm(item.status) === norm(CONFIG.blockedStatus) && oldGuard?.fingerprint === item.fingerprint)
       return "unchanged-blockers";
@@ -721,14 +749,20 @@ function deliver(reg,state,event,claimItem = null) {
     const current = get(yield* cell.get);
     if (!current || current.pendingDelivery || current.threadId !== state.threadId)
       throw new Error("Delivery reservation changed");
+    const transport = deliveryTransport();
+    if (!transport) return "delivery-transport-required";
+    // Recheck immediately before reserving; queue mode also protects the race
+    // where the provider asks a question after this observation.
+    const latest = (yield* io(() => readThread(reg,state.threadId))).thread;
+    if (!canSend(latest)) return "waiting";
     if (claimItem) yield* io(() => preflight(reg,claimItem));
     const pending = {...state,pendingDelivery:{key:event.key,patch:event.patch}};
-    // Persist before sending. Native CLI has no caller idempotency key.
+    // Persist before sending. Do not retry ambiguous queue acknowledgements.
     yield* cell.set(pending);
     yield* io(async () => {
       if (claimItem) { await preflight(reg,claimItem); await setInProgress(reg,claimItem.itemId); }
-      const sent = await native(reg,["send",state.threadId,
-        "[dispatcher-event:" + event.key + "]\n" + event.message]);
+      const sent = await queueMessage(reg,state.threadId,
+        "[dispatcher-event:" + event.key + "]\n" + event.message,transport);
       if (sent.threadId !== state.threadId || !sent.messageId || !["started","queued","restarted"].includes(sent.delivery))
         throw new Error("Native message acknowledgement missing");
     });
@@ -806,7 +840,7 @@ function legacyBusy() {
   return Effect.gen(function* () {
     for (const workflow of ["work-item-agent","implement-work-item"])
       for (const status of ["running","waiting","paused","queued"])
-        if ((yield* runs({workflow,status})).length) return true;
+        if ((yield* runs({workflow,status,limit:1})).length) return true;
     return false;
   });
 }
@@ -857,7 +891,7 @@ workflow(DISPATCHER, {
         capacity--; out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
       } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered"].includes(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:result.value});
-      else if(result.value.endsWith("recovery-required"))
+      else if(result.value.endsWith("recovery-required") || result.value === "delivery-transport-required")
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
     const existing=new Set(tracked.map(({value:s})=>s.issueNumber));
