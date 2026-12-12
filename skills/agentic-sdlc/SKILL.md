@@ -36,9 +36,9 @@ project, not merely in a plan or final report:
 3. **Review:** when the PR is ready for review, set or verify In review.
    Before implementing requested changes, return to In progress and verify.
 4. **Block:** when a genuine blocker prevents further authorized progress,
-   record the blocker on the issue, set or verify Blocked using the repository's
-   status mapping, and read back the actual status before handing off a blocked
-   outcome. If the transition cannot be verified, report the actual status and
+   record the blocker, add and verify native Blocked by relationships to genuine
+   unresolved blocker issues when authorized, then set or verify Blocked and
+   read back the project status before handing off a blocked outcome. If the transition cannot be verified, report the actual status and
    failed operation explicitly.
 5. **Complete:** only after all repository-defined acceptance, approval,
    merge, deployment and verification requirements that apply are satisfied,
@@ -64,11 +64,11 @@ that no project lifecycle applies. Review-only requests remain read-only.
 | Ready (or Todo) | Approved, ready candidate for execution. |
 | In progress | Claimed by an authorized worker; implementation and testing. |
 | In review | PR ready for review and required validation. |
-| Blocked | Further progress requires a blocker to be resolved; not eligible for autonomous dispatch. |
+| Blocked | Waiting for resolution; eligible for authorized auto-resume only when at least one native Blocked by relationship exists and all blockers are closed as completed. |
 | Done | Repository-defined completion criteria satisfied and issue closed. |
 
-Only pull items in the repository's mapped Ready/Todo status autonomously
-under an authorized dispatcher. Before claiming, verify scope, acceptance
+Only pull Ready/Todo items with all dependencies resolved, or Blocked items
+eligible for dependency-driven resumption, under an authorized dispatcher. Before claiming, verify scope, acceptance
 criteria, dependencies, priority, capacity
 (including review WIP), and existing workers/PRs. Parent issues coordinate
 children; do not dispatch the parent as competing work. Claim using the
@@ -77,8 +77,7 @@ update alone is not a lock; stop if exclusive ownership cannot be established.
 
 Explicitly authorized issue implementation can start outside Ready/Todo, but
 must still satisfy the mandatory start gate and, for Blocked items, verify
-that the blocker is resolved. Backlog and Blocked items are never pulled
-autonomously. Respect repository-specific status mappings and native automation.
+that the blocker is resolved. Backlog items are never pulled autonomously. Respect repository-specific status mappings and native automation.
 
 ## Implementation and review
 
@@ -109,7 +108,18 @@ the agent can reasonably investigate or fix are not blockers; retain ownership
 while waiting for validation. An interrupted execution alone is not evidence of
 a work-item blocker.
 
-Before handing off a blocked outcome, comment on the originating issue with
+Before handing off a blocked outcome, find the real issue representing each
+unresolved dependency; reuse existing issues and create a new actionable issue
+only when necessary and authorized. Add native Blocked by relationships (not
+just references in comments) and read them back. For example, use `gh issue edit
+ISSUE --add-blocked-by BLOCKER` if supported, or the GitHub issue-dependencies
+API. Verify direction and avoid self-dependencies and cycles. Retain completed
+relationships for traceability. Never link unrelated issues or create fake
+blockers; if a relationship cannot be established, report manual recovery and
+ask the owner to resolve the real blocker. An item with no unresolved issue
+relationship must not be presented as safe for automatic dependency recovery.
+
+Comment on the originating issue with
 affected criteria, evidence, attempts, impact, the required decision or action,
 and the condition for unblocking. Keep blocked or unverified criteria unchecked
 and preserve existing work and PRs. For the item you are authorized to manage,
@@ -118,11 +128,17 @@ another worker's claim or project status. If no usable Blocked mapping exists or
 invent a status or silently return the item to Ready; report the actual state
 and required owner action.
 
-Do not automatically transition Blocked items to Ready/Todo. Resume only after
-the owner requeues the item to Ready/Todo or explicitly authorizes resumption.
-Re-read current requirements, verify the blocker is resolved, and satisfy the
-mandatory start gate before editing. Reuse the existing PR where appropriate. Wait for owner approval of
-material scope changes.
+Do not automatically transition Blocked items to Ready/Todo. An authorized
+coordinator may claim a Blocked item directly to In progress when all its
+native Blocked by issues are verified closed as completed and at least one
+relationship exists. Otherwise wait for owner-authorized recovery. A dispatcher
+may also claim Ready/Todo directly to In progress; verify its ownership and
+status instead of repeating the mutation. Re-read current requirements and
+validate the actual blocker resolution before editing; a closed dependency is
+not proof that its changes are usable. Reuse the existing PR where appropriate.
+If still blocked, record the new genuine unresolved dependency or report manual
+recovery; never repeatedly submit the same resolved blocker set. Wait for owner
+approval of material scope changes.
 
 Report the issue and PR links, validation evidence, checklist, verified project
 status and remaining limitations. Keep incomplete work open; never claim a
