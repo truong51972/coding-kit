@@ -6,8 +6,12 @@ T3 Code [v0.1.15](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-wor
 
 ```mermaid
 flowchart TD
-    R[Ready] --> D{All dependencies completed?}
-    B[Blocked] --> X{At least one blocker and all completed?}
+    T[Dispatcher tick] --> M[Sync Backlog Properties on Backlog Ready Blocked]
+    M -->|Pending or failed| S[Skip]
+    M -->|Verified| R[Ready]
+    M -->|Verified| B[Blocked]
+    R --> D{All dependencies completed?}
+    B --> X{At least one blocker and all completed?}
     X -->|Yes| C{Capacity and execution claim}
     D -->|Yes| C
     D -->|No| S[Skip]
@@ -35,10 +39,99 @@ flowchart TD
 - The reservation protects execution and ambiguous start acknowledgement, not a Ready episode. Terminal runs release their matching claim. A small per-item guard remembers the last attempted resolved dependency set to prevent automatic retry on the same set. If a genuine blocker recurs with the same set or requires manual intervention, inspect and move the item to Ready after resolving it; a new blocker set can auto-resume. No intermediate Backlog/Ready polling is required.
 - The agent step retains native structured returns, 45-minute quiet grace and two-hour timeout. CI pending does not complete the step. A completed run is not independent proof that the issue is Done.
 
+## Backlog Properties sync
+
+This is the bridge for issue authors such as ChatGPT whose connector can create
+issues but cannot write every native GitHub property. No coding agent or LLM
+is needed for the import. Each tick syncs open, non-archived issues from the
+registered Project in Backlog, Ready or Blocked even when capacity is zero.
+
+### Exact issue-body contract
+
+```markdown
+## Objective
+
+Describe the outcome.
+
+## Scope
+
+Describe boundaries and exclusions.
+
+## Expected
+
+Describe implementation results.
+
+## Acceptance criteria
+
+- [ ] Verifiable requirement.
+
+## Backlog Properties
+
+- Type: Task
+- Priority: P1
+
+### Relationships
+
+- Blocked by: #224, #227
+- Blocking: #229
+- Parent issue: #220
+- Sub-issues: #231, #232
+```
+
+All fields are optional; omit empty fields/section. Use exact field keys and
+the Relationships subsection for links. Use same-repository `#123` references
+to real issues; no PR numbers, URLs, internal database IDs or cross-repo writes
+in V1. The examples are illustrative, not actual dependencies to apply.
+
+| Property | Native GitHub mapping |
+| --- | --- |
+| Type | Enabled repository Issue Type; dynamically discovered |
+| Priority | Named Project single-select field and existing option; dynamically discovered |
+| Blocked by | Current issue depends on referenced issues |
+| Blocking | Referenced issues depend on current issue |
+| Parent issue | Current issue is a sub-issue of one referenced issue |
+| Sub-issues | Referenced issues become children of current issue |
+
+See [GitHub issue GraphQL API](https://docs.github.com/en/graphql/reference/issues)
+and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
+
+### Sync and recovery rules
+
+- The registered board must already contain the issue (use GitHub Project
+  auto-add or add it manually). Status is not imported. The importer never
+  approves work or dispatches a Backlog item.
+- Only explicit `CONFIG.propertyAuthors` (author and last editor, when edited)
+  can supply metadata. Configure this allowlist for your trusted writers and
+  the workflow's authenticated identity before enabling imports. Do not use
+  broad public contributor access.
+- Native relationships are additive, including completed dependencies. Existing
+  conflicting scalar values or parent assignments are not overwritten. Do not
+  create missing types, Priority fields or options automatically. Priority
+  currently targets a Project single-select, not an organization Issue Field.
+- Validate exact syntax and reference existence; check dependency and parent
+  cycles before adding links. No reparenting. Coordinating parent issues with
+  sub-issues are not autonomous dispatch candidates.
+- Read back every native property before consuming its line; partial failures
+  leave only pending fields, including the whole relationship list when any
+  link in it failed. Already-applied links are harmless on retry. A body edit
+  detected during the import prevents cleanup, not a rollback of verified writes.
+  GitHub does not offer an atomic compare-and-set for issue body updates;
+  avoid concurrent body edits while import is active.
+- A pending or invalid property import pauses new dispatch for that registered
+  board (an inverse relationship could affect another item). A queued worker
+  also checks for pending properties before claim. Fix the issue body or native
+  conflict and the next tick retries; other registered boards continue.
+- The dispatcher journal reports synced fields and failed fields. No issue
+  comment is posted on every polling tick. Once consumed, native GitHub fields
+  remain authoritative and are not overwritten by the workflow.
+- Use native tools for labels, assignees and milestones. Status is owned by the
+  SDLC lifecycle. Iteration, size, estimate and other property types are outside
+  this V1 contract. Existing legacy prose sections are not migrated automatically.
+
 ## Setup and operation
 
 - Configure `CONFIG.projects` with registered primary repository roots. For multiple matching linked boards use `{ path: "/path/to/repo", boardId: "PVT_..." }`.
-- The board must have Ready, In Progress and Blocked status options (configurable names). The authenticated `gh` identity requires issue/dependency read and Project read/write access.
+- The board must have Ready, In Progress and Blocked status options (configurable names). The authenticated `gh` identity requires issue/dependency and Project read/write access for metadata imports.
 - Install the updated `agentic-sdlc` skill. Use native GitHub issue dependencies; preserve completed links for traceability. If an actionable blocker cannot be linked, report manual recovery rather than creating a fake relationship.
 - Drain existing active runs and disable old scheduling before replacing `~/.t3/workflows/implement-work-item.ts`. Workflow IDs and version remain unchanged. Old terminal reservations with a run ID no longer prevent dispatch; do not clear active claims.
 - Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`. For manual recovery, inspect the issue, PR and old run, resolve the blocker and move to Ready. Do not start the worker directly. The old explicit requeue payload is removed.
@@ -55,4 +148,4 @@ node --experimental-strip-types --check t3-workflow/implement-work-item/implemen
 node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 ```
 
-The mocked suite covers eligibility, auto-resume, stale/reopened dependencies, claim mutation/read-back, execution deduplication, retry guard and CI watcher ownership. Before unattended dispatch, smoke-test the real T3 runtime with a controlled Ready issue and a Blocked issue linked to an open blocker; close it as completed and verify exactly one resumed worker.
+The mocked suite covers Backlog Properties parsing, native imports, partial failure, authorization, conflict and cycle detection, zero-capacity synchronization, pending inverse relationship protection, eligibility, auto-resume, stale/reopened dependencies, claim mutation/read-back, execution deduplication, retry guard and CI watcher ownership. Before unattended dispatch, smoke-test the real T3 runtime with a controlled Ready issue and a Blocked issue linked to an open blocker; close it as completed and verify exactly one resumed worker.
