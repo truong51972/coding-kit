@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { realpath } from "node:fs/promises";
+import { setTimeout as delay } from "node:timers/promises";
 
 const { workflow, step, agent, start, runs, store, every, title, subject, stop, skip } = T3;
 const CONFIG = {
@@ -34,6 +35,62 @@ const entry = (repo, n) => store.entry(PREFIX + norm(repo) + "/" + n, Json);
 const execution = id => store.entry(PREFIX + "execution/" + id, Json);
 const guard = (repo, n) => store.entry(PREFIX + "unblock/" + norm(repo) + "/" + n, Json);
 
+class SyncError extends Error {}
+function failureCategory(value) {
+  const message = String(value ?? "");
+  if (/rate limit|too many requests|HTTP 429/i.test(message)) return " (rate limited)";
+  if (/forbidden|resource not accessible|permission|HTTP 403/i.test(message)) return " (permission denied)";
+  if (/unauthorized|authentication|HTTP 401/i.test(message)) return " (authentication failed)";
+  if (/not found|HTTP 404/i.test(message)) return " (not found)";
+  if (/timeout|timed out|network|connection|HTTP 5\d\d/i.test(message)) return " (transport or server error)";
+  return "";
+}
+const knownSyncErrors = new Set([
+  "Incomplete or changed dependency list", "Incomplete dependency data",
+  "Invalid GitHub pagination response", "Invalid pagination cursor", "Project item changed",
+  "Missing Priority item", "Unknown or ambiguous Project Priority", "Existing Priority conflict",
+  "Issue not found", "Invalid relationship issue", "Circular dependency", "Dependency graph too large to verify",
+  "Self dependency", "Self parent", "Existing parent conflict", "Invalid parent hierarchy",
+  "Existing Type conflict", "Unknown or ambiguous native Type", "Relationship target is active",
+  "Property source changed", "Self relationship", "Project closed",
+  "Invalid Backlog Properties syntax", "Duplicate Backlog Properties", "Empty Backlog Properties",
+  "Invalid scalar property", "Expected same-repository #issue reference",
+  "Duplicate relationship or multiple parents", "Missing issue body",
+  "Use final ### Backlog Properties with flat bullets"
+]);
+function safeReason(error) {
+  return error instanceof SyncError || knownSyncErrors.has(error?.message)
+    ? error.message : "Unexpected operation failure";
+}
+// Read-only concurrency is separate from worker capacity. Keep native writes ordered.
+async function mapReads(values, read) {
+  const result = [];
+  for (let i = 0; i < values.length; i += 3)
+    result.push(...await Promise.all(values.slice(i, i + 3).map(read)));
+  return result;
+}
+// Retry observations, not writes: GitHub may acknowledge a mutation before reads converge.
+async function verifyRead(read, accept, reason) {
+  let lastError;
+  for (const wait of [0, 500, 1000, 2000, 4000]) {
+    if (wait) await delay(wait);
+    try {
+      const value = await read();
+      if (accept(value)) return value;
+      lastError = undefined;
+    } catch (error) { lastError = error; }
+  }
+  throw new SyncError(reason + (lastError ? ": " + safeReason(lastError) : ""));
+}
+async function mutateAndVerify(write, read, accept, reason) {
+  let writeError;
+  try { await write(); } catch (error) { writeError = error; }
+  try { return await verifyRead(read, accept, reason); }
+  catch (error) {
+    if (writeError) throw new SyncError(safeReason(writeError) + "; " + safeReason(error));
+    throw error;
+  }
+}
 async function cmd(file, args, cwd) {
   // No shell interpolation or raw stderr in public comments.
   try {
@@ -42,8 +99,9 @@ async function cmd(file, args, cwd) {
       env: { ...process.env, GH_HOST: "github.com", GH_PROMPT_DISABLED: "1", GIT_TERMINAL_PROMPT: "0" },
     });
     return stdout.trim();
-  } catch {
-    throw new Error(file + " command failed");
+  } catch (error) {
+    // Classify the failure without publishing command arguments, stderr or credentials.
+    throw new SyncError(file + " command failed" + failureCategory(error?.stderr ?? error?.message));
   }
 }
 const gh = async args => JSON.parse(await cmd("gh", args));
@@ -51,7 +109,8 @@ async function graphql(query, vars) {
   const args = ["api", "graphql", "-f", "query=" + query];
   for (const [key, value] of Object.entries(vars)) args.push("-f", key + "=" + value);
   const result = await gh(args);
-  if (result.errors?.length || !result.data) throw new Error("GitHub GraphQL request failed");
+  if (result.errors?.length || !result.data)
+    throw new SyncError("GitHub GraphQL request failed" + failureCategory(result.errors?.map(e => e.message).join(" ")));
   return result.data;
 }
 async function pages(read) {
@@ -190,7 +249,7 @@ const propertyKeys = ["Type", "Priority", "Blocked by", "Blocking", "Parent issu
 function propertySection(body) {
   if (typeof body !== "string") throw new Error("Missing issue body");
   const lines = body.split(/\r?\n/);
-  let fence = null, htmlComment = false, start = -1, end = lines.length;
+  let fence = null, htmlComment = false, start = -1, legacy = false;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (fence) {
@@ -202,29 +261,29 @@ function propertySection(body) {
     const open = /^ {0,3}(\x60{3,}|~{3,})/.exec(line);
     if (open) { fence = open[1]; continue; }
     if (line.includes("<!--")) { htmlComment = !line.slice(line.indexOf("<!--") + 4).includes("-->"); continue; }
-    if (/^## Backlog Properties[ \t]*$/i.test(line)) {
+    if (/^#{2,3} Backlog Properties[ \t]*$/i.test(line)) {
       if (start !== -1) throw new Error("Duplicate Backlog Properties");
       start = i;
-    } else if (start !== -1 && end === lines.length && /^#{1,2} /.test(line)) end = i;
+      // Detect old pending metadata only to fail closed; do not import legacy syntax.
+      legacy = !line.startsWith("### ");
+    }
   }
   if (start === -1) return null;
-  return { lines, start, end };
+  return { lines, start, end: lines.length, legacy };
 }
 function parseBacklogProperties(body) {
   const section = propertySection(body);
   if (!section) return null;
+  if (section.legacy) throw new Error("Use final ### Backlog Properties with flat bullets");
   const entries = [], seen = new Set();
-  let relationships = false;
   for (let i = section.start + 1; i < section.end; i++) {
     const line = section.lines[i].trim();
     if (!line) continue;
-    if (line === "### Relationships" && !relationships) { relationships = true; continue; }
     const match = /^- ([^:]+): (.+)$/.exec(line);
     if (!match || !propertyKeys.includes(match[1]) || seen.has(match[1]))
       throw new Error("Invalid Backlog Properties syntax");
     const [, key, raw] = match;
     const scalar = key === "Type" || key === "Priority";
-    if (scalar === relationships) throw new Error("Property in wrong section");
     let value;
     if (scalar) {
       if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/.test(raw.trim())) throw new Error("Invalid scalar property");
@@ -244,18 +303,21 @@ function parseBacklogProperties(body) {
   return { ...section, entries };
 }
 function remainingBody(parsed, verified, original) {
-  const remaining = parsed.entries.filter(e => !verified.has(e.key));
-  if (remaining.length === parsed.entries.length) return original;
+  if (!verified.size) return original;
   const separator = original.includes("\r\n") ? "\r\n" : "\n";
   const before = parsed.lines.slice(0, parsed.start);
-  const after = parsed.lines.slice(parsed.end);
-  // Preserve every line outside the metadata section, including trailing whitespace.
-  if (!remaining.length) return [...before, ...after].join(separator);
-  const fields = remaining.filter(e => e.key === "Type" || e.key === "Priority");
-  const rels = remaining.filter(e => !fields.includes(e));
-  const block = ["## Backlog Properties", "", ...fields.map(e => parsed.lines[e.line])];
-  if (rels.length) block.push("", "### Relationships", "", ...rels.map(e => parsed.lines[e.line]));
-  return [...before, ...block, "", ...after].join(separator);
+  const pending = [];
+  for (const entry of parsed.entries) {
+    const done = verified.get(entry.key);
+    if (done === true) continue;
+    if (done instanceof Set) {
+      const refs = entry.value.filter(n => !done.has(n));
+      if (refs.length) pending.push("- " + entry.key + ": " + refs.map(n => "#" + n).join(", "));
+    } else pending.push(parsed.lines[entry.line]);
+  }
+  // Only the final import block is rewritten; the rest of the issue stays untouched.
+  if (!pending.length) return before.join(separator);
+  return [...before, "### Backlog Properties", "", ...pending, ""].join(separator);
 }
 function trustedPropertySource(issue) {
   const allowed = CONFIG.propertyAuthors.map(norm);
@@ -290,11 +352,12 @@ async function assertNoDependencyCycle(issue, blocker) {
 }
 async function addDependency(issue, blocker) {
   if (issue === blocker) throw new Error("Self dependency");
-  if (!(await dependencies(issue)).some(d => d.id === blocker)) {
-    await assertNoDependencyCycle(issue, blocker);
-    await graphql("mutation ($issue: ID!, $blocker: ID!) { addBlockedBy(input: {issueId: $issue, blockingIssueId: $blocker}) { issue { id } } }", { issue, blocker });
-  }
-  if (!(await dependencies(issue)).some(d => d.id === blocker)) throw new Error("Dependency not verified");
+  const has = deps => deps.some(d => d.id === blocker);
+  if (has(await dependencies(issue))) return;
+  await assertNoDependencyCycle(issue, blocker);
+  await mutateAndVerify(
+    () => graphql("mutation ($issue: ID!, $blocker: ID!) { addBlockedBy(input: {issueId: $issue, blockingIssueId: $blocker}) { issue { id } } }", { issue, blocker }),
+    () => dependencies(issue), has, "Dependency not verified");
 }
 async function addParent(parent, child) {
   if (parent === child) throw new Error("Self parent");
@@ -306,24 +369,26 @@ async function addParent(parent, child) {
     if (seen.has(id) || seen.size >= 500) throw new Error("Invalid parent hierarchy");
     seen.add(id); id = (await propertyIssue(id)).parent?.id;
   }
-  await graphql("mutation ($parent: ID!, $child: ID!) { addSubIssue(input: {issueId: $parent, subIssueId: $child, replaceParent: false}) { issue { id } } }", { parent, child });
-  if ((await propertyIssue(child)).parent?.id !== parent) throw new Error("Parent not verified");
+  await mutateAndVerify(
+    () => graphql("mutation ($parent: ID!, $child: ID!) { addSubIssue(input: {issueId: $parent, subIssueId: $child, replaceParent: false}) { issue { id } } }", { parent, child }),
+    () => propertyIssue(child), current => current.parent?.id === parent, "Parent not verified");
 }
-async function syncType(reg, issueId, value) {
+async function syncType(reg, issueId, value, metadata) {
   const current = await propertyIssue(issueId);
   if (current.issueType) {
     if (norm(current.issueType.name) !== norm(value)) throw new Error("Existing Type conflict");
     return;
   }
   const [owner, name] = reg.repo.split("/");
-  const types = await pages(async after => (await graphql("query ($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { issueTypes(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id name isEnabled } } } }", { owner, name, ...(after ? { after } : {}) })).repository?.issueTypes);
+  const types = await (metadata.types ??= pages(async after => (await graphql("query ($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { issueTypes(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id name isEnabled } } } }", { owner, name, ...(after ? { after } : {}) })).repository?.issueTypes));
   const matches = types.filter(t => t?.isEnabled && norm(t.name) === norm(value));
   if (matches.length !== 1) throw new Error("Unknown or ambiguous native Type");
-  await graphql("mutation ($issue: ID!, $type: ID!) { updateIssue(input: {id: $issue, issueTypeId: $type}) { issue { id } } }", { issue: issueId, type: matches[0].id });
-  if ((await propertyIssue(issueId)).issueType?.id !== matches[0].id) throw new Error("Type not verified");
+  await mutateAndVerify(
+    () => graphql("mutation ($issue: ID!, $type: ID!) { updateIssue(input: {id: $issue, issueTypeId: $type}) { issue { id } } }", { issue: issueId, type: matches[0].id }),
+    () => propertyIssue(issueId), actual => actual.issueType?.id === matches[0].id, "Type not verified");
 }
-async function syncPriority(reg, itemId, value) {
-  const field = (await graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2 { field(name: $name) { ... on ProjectV2SingleSelectField { id options { id name } } } } } }", { id: reg.boardId, name: CONFIG.priorityField })).node?.field;
+async function syncPriority(reg, itemId, value, metadata) {
+  const field = (await (metadata.priority ??= graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2 { field(name: $name) { ... on ProjectV2SingleSelectField { id options { id name } } } } } }", { id: reg.boardId, name: CONFIG.priorityField }))).node?.field;
   const matches = field?.options?.filter(o => norm(o.name) === norm(value)) ?? [];
   if (!field?.id || matches.length !== 1) throw new Error("Unknown or ambiguous Project Priority");
   const read = async () => {
@@ -333,78 +398,127 @@ async function syncPriority(reg, itemId, value) {
   };
   const current = await read();
   if (current && current.optionId !== matches[0].id) throw new Error("Existing Priority conflict");
-  if (!current) await graphql("mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }", { project: reg.boardId, item: itemId, field: field.id, option: matches[0].id });
-  if ((await read())?.optionId !== matches[0].id) throw new Error("Priority not verified");
+  if (!current) await mutateAndVerify(
+    () => graphql("mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }", { project: reg.boardId, item: itemId, field: field.id, option: matches[0].id }),
+    read, actual => actual?.optionId === matches[0].id, "Priority not verified");
 }
-async function applyProperty(reg, item, property, boardItems) {
-  const id = item.content.id, { key, value } = property;
-  if (key === "Type") return syncType(reg, id, value);
-  if (key === "Priority") return syncPriority(reg, item.id, value);
-  for (const number of value) {
-    if (number === item.content.number) throw new Error("Self relationship");
-    const other = await resolveIssue(reg, number);
-    // Inverse relationships can change another work item's eligibility.
-    // Never impose a new dependency or parent on an executing/reviewing item.
-    if (key === "Blocking" || key === "Sub-issues" || key === "Parent issue") {
-      const target = boardItems.find(i => i.content?.id === other);
-      if (target && [norm(CONFIG.inProgressStatus), "in review"].includes(norm(target.fieldValueByName?.name)))
-        throw new Error("Relationship target is active");
-    }
-    if (key === "Blocked by") await addDependency(id, other);
-    else if (key === "Blocking") await addDependency(other, id);
-    else if (key === "Parent issue") await addParent(other, id);
-    else if (key === "Sub-issues") await addParent(id, other);
+async function applyRelationship(reg, item, key, other, boardItems) {
+  const id = item.content.id;
+  // Inverse relationships can affect another work item's eligibility.
+  // Re-read its status rather than relying on the tick's discovery snapshot.
+  if (["Blocking", "Sub-issues", "Parent issue"].includes(key)) {
+    const target = boardItems.find(i => i.content?.id === other);
+    if (target && [norm(CONFIG.inProgressStatus), "in review"].includes(norm((await readItem(reg, target.id)).fieldValueByName?.name)))
+      throw new Error("Relationship target is active");
   }
+  if (key === "Blocked by") await addDependency(id, other);
+  else if (key === "Blocking") await addDependency(other, id);
+  else if (key === "Parent issue") await addParent(other, id);
+  else if (key === "Sub-issues") await addParent(id, other);
 }
 async function syncBacklogProperties(reg) {
-  const items = await projectItems(reg), results = [];
+  const items = await projectItems(reg), results = [], pending = [], metadata = {};
+  let graphUncertain = false;
   for (const item of items) {
     if (!planningItem(reg, item)) continue;
     let parsed;
     try { parsed = parseBacklogProperties(item.content.body); }
-    catch { results.push({ issueNumber: item.content.number, error: "Invalid Backlog Properties" }); continue; }
+    catch (error) {
+      results.push({ issueNumber: item.content.number, error: "Invalid Backlog Properties: " + safeReason(error) });
+      continue;
+    }
     if (!parsed) continue;
     const result = { issueNumber: item.content.number, synced: [] };
     results.push(result);
-    // Re-read source and stage; never sync active or untrusted issue bodies.
-    const actual = await readItem(reg, item.id);
-    if (!planningItem(reg, actual) || actual.content.body !== item.content.body || !trustedPropertySource(actual.content)) {
-      result.error = "Backlog Properties source changed or is not trusted"; continue;
+    pending.push({ item, parsed, result });
+  }
+  // Preflight independent reads with a bounded pool and resolve each reference once per tick.
+  const checkSource = async item => {
+    const current = await readItem(reg, item.id);
+    if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(current.content))
+      throw new Error("Property source changed");
+    return current;
+  };
+  const valid = (await mapReads(pending, async entry => {
+    try { await checkSource(entry.item); return entry; }
+    catch (error) {
+      entry.result.error = "Backlog Properties source changed or is not trusted: " + safeReason(error);
+      return null;
     }
-    const verified = new Set();
-    const failed = [];
-    // Validate every reference before applying any mutation for this source.
-    try {
-      for (const e of parsed.entries.filter(e => Array.isArray(e.value))) {
-        for (const n of e.value) {
-          if (n === item.content.number) throw new Error("Self relationship");
-          await resolveIssue(reg, n);
+  })).filter(Boolean);
+  const refs = [...new Set(valid.flatMap(({ parsed }) => parsed.entries.flatMap(e => Array.isArray(e.value) ? e.value : [])))];
+  const resolved = new Map(await mapReads(refs, async number => {
+    try { return [number, { id: await resolveIssue(reg, number) }]; }
+    catch (error) { return [number, { error: safeReason(error) }]; }
+  }));
+  // Serialize mutations so cycle checks always see earlier verified graph changes.
+  for (const { item, parsed, result } of valid) {
+    const invalid = parsed.entries.flatMap(e => Array.isArray(e.value) ? e.value : [])
+      .filter(n => n === item.content.number || !resolved.get(n)?.id);
+    if (invalid.length) {
+      result.error = "Invalid Backlog Properties relationship reference: " + invalid.map(n =>
+        "#" + n + " (" + (n === item.content.number ? "self relationship" : resolved.get(n)?.error) + ")").join(", ");
+      continue;
+    }
+    const verified = new Map(), failed = [];
+    for (const property of parsed.entries) {
+      const { key, value } = property;
+      if (!Array.isArray(value)) {
+        try {
+          const current = await checkSource(item);
+          if (key === "Type") await syncType(reg, current.content.id, value, metadata);
+          else await syncPriority(reg, current.id, value, metadata);
+          verified.set(key, true);
+        } catch (error) { failed.push(key + ": " + safeReason(error)); }
+        continue;
+      }
+      const done = new Set();
+      for (const number of value) {
+        if (graphUncertain) {
+          failed.push(key + " #" + number + ": deferred after uncertain graph operation");
+          continue;
+        }
+        try {
+          const current = await checkSource(item);
+          await applyRelationship(reg, current, key, resolved.get(number).id, items);
+          done.add(number);
+        } catch (error) {
+          failed.push(key + " #" + number + ": " + safeReason(error));
+          // A failed verification can leave an unknown graph mutation in flight.
+          // Do not perform further graph writes until it is reconciled. A deterministic
+          // rejection (e.g. active target, cycle) has not changed the graph and may continue.
+          if (error instanceof SyncError || !knownSyncErrors.has(error?.message) ||
+              /dependency list|dependency data|pagination|Project item changed|Property source changed/i.test(error.message)) {
+            graphUncertain = true;
+          }
         }
       }
-    } catch { result.error = "Invalid Backlog Properties relationship reference"; continue; }
-    for (const property of parsed.entries) {
-      try {
-        const current = await readItem(reg, item.id);
-        if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(current.content))
-          throw new Error("Property source changed");
-        await applyProperty(reg, current, property, items);
-        verified.add(property.key);
-      } catch { failed.push(property.key); }
+      if (done.size) verified.set(key, done.size === value.length ? true : done);
     }
     if (verified.size) {
-      // GitHub's body update has no CAS. Re-read immediately, abort on mismatch.
+      // GitHub has no body CAS. Re-read immediately; do not overwrite changed input.
       const latest = await propertyIssue(item.content.id);
       if (latest.state !== "OPEN" || latest.body !== item.content.body || !trustedPropertySource(latest)) {
         result.error = "Body changed; verified native changes retained, metadata not removed"; continue;
       }
       const body = remainingBody(parsed, verified, latest.body);
       try {
-        await graphql("mutation ($issue: ID!, $body: String!) { updateIssue(input: {id: $issue, body: $body}) { issue { id } } }", { issue: item.content.id, body });
-        if ((await propertyIssue(item.content.id)).body !== body) throw new Error("Body cleanup not verified");
-        result.synced = [...verified];
-      } catch { result.error = "Metadata cleanup not verified"; continue; }
+        await mutateAndVerify(
+          () => graphql("mutation ($issue: ID!, $body: String!) { updateIssue(input: {id: $issue, body: $body}) { issue { id } } }", { issue: item.content.id, body }),
+          () => propertyIssue(item.content.id), actual => actual.body === body, "Metadata cleanup not verified");
+        result.synced = [...verified].filter(([, value]) => value === true).map(([key]) => key);
+        const partial = [...verified].filter(([, value]) => value instanceof Set);
+        if (partial.length) result.syncedRelationships = Object.fromEntries(partial.map(([key, value]) => [key, [...value]]));
+      } catch (error) {
+        result.error = "Metadata cleanup not verified: " + safeReason(error);
+        if (failed.length) result.details = failed;
+        continue;
+      }
     }
-    if (failed.length) result.error = "Backlog Properties not synced: " + failed.join(", ");
+    if (failed.length) {
+      result.error = "Backlog Properties not synced: " + failed.join("; ");
+      result.details = failed;
+    }
   }
   return results;
 }
@@ -418,18 +532,22 @@ function eligibility(reg, item, deps) {
     deps.every(d => d.state === "CLOSED" && d.stateReason === "COMPLETED");
 }
 const fingerprint = deps => JSON.stringify(deps.map(d => d.id).sort());
-async function eligibleItems(reg) {
-  const eligible = [], errors = [];
-  for (const item of await projectItems(reg)) {
-    if (!candidate(reg, item)) continue;
+async function eligibleItems(reg, reconciled = false) {
+  const read = () => projectItems(reg);
+  const items = reconciled
+    ? await verifyRead(read, items => !pendingProperties(reg, items), "Backlog Properties still pending on board")
+    : await read();
+  if (pendingProperties(reg, items))
+    return { eligible: [], errors: [{ repository: reg.repo, error: "Backlog Properties still pending on board" }] };
+  const results = await mapReads(items.filter(item => candidate(reg, item)), async item => {
     try {
-      if (propertySection(item.content.body)) continue;
       const deps = await dependencies(item.content.id);
-      if (eligibility(reg, item, deps)) eligible.push({ itemId: item.id, issueNumber: item.content.number,
-        status: item.fieldValueByName.name, fingerprint: fingerprint(deps) });
-    } catch { errors.push({ repository: reg.repo, issueNumber: item.content.number, error: "Dependency lookup failed" }); }
-  }
-  return { eligible, errors };
+      return eligibility(reg, item, deps)
+        ? { item: { itemId: item.id, issueNumber: item.content.number, status: item.fieldValueByName.name, fingerprint: fingerprint(deps) } }
+        : {};
+    } catch { return { error: { repository: reg.repo, issueNumber: item.content.number, error: "Dependency lookup failed" } }; }
+  });
+  return { eligible: results.flatMap(r => r.item ? [r.item] : []), errors: results.flatMap(r => r.error ? [r.error] : []) };
 }
 async function setInProgress(reg, itemId) {
   const data = await graphql(`mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) {
@@ -625,7 +743,7 @@ workflow(DISPATCHER, {
     out.push(...synced.value.map(x => ({ repository: reg.repo, ...x })));
     // Fail closed for the board: a pending inverse link might block a different item.
     if (synced.value.some(x => x.error) || capacity <= 0) continue;
-    const scan = yield* step.try("eligible-" + reg.repo, { returns: Json }, io(() => eligibleItems(reg)));
+    const scan = yield* step.try("eligible-" + reg.repo, { returns: Json }, io(() => eligibleItems(reg, synced.value.some(x => x.synced?.length))));
     if (scan.outcome !== "done") { out.push({ repository: reg.repo, error: "Eligibility lookup failed" }); continue; }
     out.push(...scan.value.errors);
     for (const item of scan.value.eligible) {

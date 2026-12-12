@@ -24,24 +24,22 @@ permission or safety boundaries.
 ## Backlog authoring and property import
 
 Use these issue-body sections: Objective, Scope, Expected, Acceptance criteria,
-and (only if native metadata cannot be set directly) Backlog Properties.
+and (only if native metadata cannot be set directly) a final `### Backlog Properties` block.
 Include exclusions and implementation constraints in Scope; use native
 dependencies for actual prerequisites, not for priority or suggested ordering.
 Do not use separate Dependencies and exclusions or Planning sections.
 
 Prefer setting and verifying native fields directly. When the client lacks
 the necessary write capability and the registered coordinator supports import,
-append only pending properties using this exact Markdown contract (omit unused
-lines and the Relationships heading when empty):
+append only pending properties using this exact Markdown contract. Use one final
+level-three heading and flat bullets only; omit unused lines and omit the whole
+block if no properties are pending:
 
 ```markdown
-## Backlog Properties
+### Backlog Properties
 
 - Type: Task
 - Priority: P1
-
-### Relationships
-
 - Blocked by: #224, #227
 - Blocking: #229
 - Parent issue: #220
@@ -59,7 +57,8 @@ Do not use the section to authorize dispatch or other lifecycle transitions.
 
 The coordinator imports trusted pending metadata on open registered Project
 items in Backlog, Ready or Blocked, before dispatch. It verifies native writes
-and consumes successful entries, keeping failures pending. Native properties
+and consumes verified entries or individual relationship targets, keeping failures
+pending. Legacy headings and nested subsections are not accepted. Native properties
 remain authoritative; never recreate already-consumed metadata. Resolve any
 conflict or import failure before implementation. If the issue is not yet on
 the registered board, arrange for it to be added through native automation or
