@@ -1,6 +1,6 @@
 ---
 name: agentic-sdlc
-description: Actively manage GitHub Issues and Projects throughout agentic software development, including work-item discovery, verified Kanban transitions, implementation, PR review, acceptance, release, and feedback.
+description: Actively manage GitHub Issues and Projects throughout agentic software development, including work-item discovery, verified Kanban transitions, blocker handling, implementation, PR review, acceptance, release, and feedback.
 ---
 
 # Agentic SDLC
@@ -35,10 +35,15 @@ project, not merely in a plan or final report:
    the actual status before editing code or resuming implementation.
 3. **Review:** when the PR is ready for review, set or verify In review.
    Before implementing requested changes, return to In progress and verify.
-4. **Complete:** only after all repository-defined acceptance, approval,
+4. **Block:** when a genuine blocker prevents further authorized progress,
+   record the blocker on the issue, set or verify Blocked using the repository's
+   status mapping, and read back the actual status before handing off a blocked
+   outcome. If the transition cannot be verified, report the actual status and
+   failed operation explicitly.
+5. **Complete:** only after all repository-defined acceptance, approval,
    merge, deployment and verification requirements that apply are satisfied,
    close the issue as authorized and set or verify Done.
-5. **Reconcile:** before ending or handing off any implementation task,
+6. **Reconcile:** before ending or handing off any implementation task,
    re-read the issue, PR and project status; reconcile the state with verified
    evidence and report any remaining work or blocker.
 
@@ -56,20 +61,23 @@ that no project lifecycle applies. Review-only requests remain read-only.
 | Status | Meaning |
 | --- | --- |
 | Backlog | Unapproved for autonomous execution; refinement is allowed. |
-| Todo | Approved, ready candidate for execution. |
+| Ready (or Todo) | Approved, ready candidate for execution. |
 | In progress | Claimed by an authorized worker; implementation and testing. |
 | In review | PR ready for review and required validation. |
+| Blocked | Further progress requires a blocker to be resolved; not eligible for autonomous dispatch. |
 | Done | Repository-defined completion criteria satisfied and issue closed. |
 
-Only pull Todo items autonomously under an authorized dispatcher. Before
+Only pull items in the repository's mapped Ready/Todo status autonomously
+under an authorized dispatcher. Before
 claiming, verify scope, acceptance criteria, dependencies, priority, capacity
 (including review WIP), and existing workers/PRs. Parent issues coordinate
 children; do not dispatch the parent as competing work. Claim using the
 coordinator's ownership mechanism and confirm status before starting. A status
 update alone is not a lock; stop if exclusive ownership cannot be established.
 
-Explicitly authorized issue implementation can start outside Todo, but must
-still satisfy the mandatory start gate. Backlog items are never pulled
+Explicitly authorized issue implementation can start outside Ready/Todo, but
+must still satisfy the mandatory start gate and, for Blocked items, verify
+that the blocker is resolved. Backlog and Blocked items are never pulled
 autonomously. Respect repository-specific status mappings and native automation.
 
 ## Implementation and review
@@ -94,11 +102,26 @@ autonomously. Respect repository-specific status mappings and native automation.
 
 ## Blockers and completion
 
-Investigate blockers, continue independent unblocked work, and comment on the
-originating issue with affected criteria, evidence, attempts, impact, required
-decision and next action. Keep blocked or unverified criteria unchecked and
-continue the same PR where possible. Wait for owner approval of material scope
-changes; on resumption, re-read current requirements and revalidate the blocker.
+Investigate blockers and continue independent unblocked work. A genuine blocker
+prevents further authorized progress (for example, a missing required permission,
+external dependency, or owner decision). Pending CI, a CI watcher, and failures
+the agent can reasonably investigate or fix are not blockers; retain ownership
+while waiting for validation. An interrupted execution alone is not evidence of
+a work-item blocker.
+
+Before handing off a blocked outcome, comment on the originating issue with
+affected criteria, evidence, attempts, impact, the required decision or action,
+and the condition for unblocking. Keep blocked or unverified criteria unchecked
+and preserve existing work and PRs. Set or verify the mapped Blocked status and
+read it back. If no usable Blocked mapping exists or the update fails, do not
+invent a status or silently return the item to Ready; report the actual state
+and required owner action.
+
+Do not automatically transition Blocked items to Ready/Todo. Resume only after
+an authorized requeue or explicit owner instruction, re-read current requirements,
+verify the blocker is resolved, and satisfy the mandatory start gate before
+editing. Reuse the existing PR where appropriate. Wait for owner approval of
+material scope changes.
 
 Report the issue and PR links, validation evidence, checklist, verified project
 status and remaining limitations. Keep incomplete work open; never claim a
