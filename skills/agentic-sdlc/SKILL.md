@@ -68,8 +68,8 @@ that no project lifecycle applies. Review-only requests remain read-only.
 | Done | Repository-defined completion criteria satisfied and issue closed. |
 
 Only pull items in the repository's mapped Ready/Todo status autonomously
-under an authorized dispatcher. Before
-claiming, verify scope, acceptance criteria, dependencies, priority, capacity
+under an authorized dispatcher. Before claiming, verify scope, acceptance
+criteria, dependencies, priority, capacity
 (including review WIP), and existing workers/PRs. Parent issues coordinate
 children; do not dispatch the parent as competing work. Claim using the
 coordinator's ownership mechanism and confirm status before starting. A status
@@ -112,15 +112,16 @@ a work-item blocker.
 Before handing off a blocked outcome, comment on the originating issue with
 affected criteria, evidence, attempts, impact, the required decision or action,
 and the condition for unblocking. Keep blocked or unverified criteria unchecked
-and preserve existing work and PRs. Set or verify the mapped Blocked status and
-read it back. If no usable Blocked mapping exists or the update fails, do not
+and preserve existing work and PRs. For the item you are authorized to manage,
+set or verify the mapped Blocked status and read it back. Do not overwrite
+another worker's claim or project status. If no usable Blocked mapping exists or the update fails, do not
 invent a status or silently return the item to Ready; report the actual state
 and required owner action.
 
 Do not automatically transition Blocked items to Ready/Todo. Resume only after
-an authorized requeue or explicit owner instruction, re-read current requirements,
-verify the blocker is resolved, and satisfy the mandatory start gate before
-editing. Reuse the existing PR where appropriate. Wait for owner approval of
+the owner requeues the item to Ready/Todo or explicitly authorizes resumption.
+Re-read current requirements, verify the blocker is resolved, and satisfy the
+mandatory start gate before editing. Reuse the existing PR where appropriate. Wait for owner approval of
 material scope changes.
 
 Report the issue and PR links, validation evidence, checklist, verified project
