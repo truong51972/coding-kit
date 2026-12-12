@@ -19,7 +19,13 @@ function setup() {
   const data = new Map(), history = [], defs = [], started = [], agentCalls = [], comments = [], commands = [];
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
-  let ready = [n], failStart = false, failAgent = false;
+  const statuses = new Map([[n, "Ready"]]), depMap = new Map();
+  let failStart = false, failAgent = false, failMutation = false, failReadBack = false, failDeps = false;
+  const item = number => ({
+    id: "item" + number, isArchived: false, fieldValueByName: { name: statuses.get(number) },
+    content: { id: "issue" + number, number, state: "OPEN", repository: { nameWithOwner: repo } },
+    project: { id: "board", closed: false },
+  });
   let agentValue = { outcome: "review-ready", summary: "Agent report posted" }, pendingAgent;
   const option = value => value === undefined ? { none: true } : { value };
   const store = {
@@ -68,13 +74,14 @@ function setup() {
       return { runId: id };
     }),
     agent: { try: (name, opts) => op(async () => {
-      agentCalls.push({ name, opts });
+      agentCalls.push({ name, opts, statusAtLaunch: statuses.get(Number(opts.title.split("#").at(-1))) });
       if (failAgent) return { outcome: "failed", reason: "private password=secret" };
       if (pendingAgent) {
         pendingAgent.enter();
         // Model T3 keeping a structured step open across idle turns.
         if (opts.returns && opts.quiet) agentValue = await pendingAgent.result;
       }
+      statuses.set(Number(opts.title.split("#").at(-1)), agentValue.outcome === "blocked" ? "Blocked" : "In Review");
       return { outcome: "done", value: agentValue };
     }) },
   };
@@ -88,10 +95,29 @@ function setup() {
     else if (args[0] === "api" && args[1] === "graphql") {
       const query = args.find(x => x.startsWith("query="));
       const pageInfo = { hasNextPage: false, endCursor: null };
-      if (query.includes("projectsV2")) value = { data: { repository: { projectsV2: { pageInfo, nodes: [{ id: "board", closed: false, field: { options: [{ name: "Ready" }] } }] } } } };
-      else value = { data: { node: { closed: false, items: { pageInfo, nodes: ready.map(number => ({
-        isArchived: false, fieldValueByName: { name: "Ready" }, content: { number, state: "OPEN", repository: { nameWithOwner: repo } },
-      })) } } } };
+      const arg = key => args.find(x => x.startsWith(key + "="))?.slice(key.length + 1);
+      if (query.includes("projectsV2")) value = { data: { repository: { projectsV2: {
+        pageInfo, nodes: [{ id: "board", closed: false, field: { id: "status", options: [
+          { id: "ready", name: "Ready" }, { id: "progress", name: "In Progress" }, { id: "blocked", name: "Blocked" },
+        ] } }] } } } };
+      else if (query.includes("updateProjectV2ItemFieldValue")) {
+        if (failMutation) throw Error("Denied");
+        assert.equal(arg("field"), "status");
+        assert.equal(arg("option"), "progress");
+        const id = arg("item");
+        if (!failReadBack) statuses.set(Number(id.slice(4)), "In Progress");
+        value = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id } } } };
+      } else if (query.includes("issueDependenciesSummary")) {
+        if (failDeps) throw Error("Dependency access denied");
+        const id = arg("id"), deps = depMap.get(Number(id.slice(5))) ?? [];
+        value = { data: { node: { id, issueDependenciesSummary: { totalBlockedBy: deps.length },
+          blockedBy: { totalCount: deps.length, pageInfo, nodes: deps } } } };
+      } else if (query.includes("on ProjectV2Item")) {
+        const number = Number(arg("id").slice(4));
+        value = { data: { node: item(number) } };
+      } else value = { data: { node: { closed: false, items: {
+        pageInfo, nodes: [...statuses.keys()].map(item),
+      } } } };
     } else if (args[0] === "issue" && args[1] === "view") value = { state: "OPEN" };
     else if (args[0] === "api" && args.includes("--slurp")) value = [comments.map(body => ({ body }))];
     else if (args[0] === "issue" && args[1] === "comment") { comments.push(args.at(-1)); value = ""; }
@@ -100,13 +126,22 @@ function setup() {
   };
   const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
     execFile: () => {}, promisify: () => execute, realpath: async p => p, process, console });
-  vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={dispatch,observeNonReady,claim,briefFor,fallbackReport,entry,execution,pages};', ctx);
+  vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={dispatch,eligibleItems,dependencies,claim,briefFor,fallbackReport,entry,execution,guard,pages};', ctx);
   const api = ctx.api;
+  const dispatch = api.dispatch;
+  api.dispatch = (reg, number, tick) => dispatch(reg, {
+    itemId: "item" + number, issueNumber: number, status: statuses.get(number),
+    fingerprint: JSON.stringify((depMap.get(number) ?? []).map(d => d.id).sort()),
+  }, tick);
   const worker = defs.find(d => d.name === "work-item-agent");
   const dispatcher = defs.find(d => d.name === "work-item-dispatcher");
   const end = id => Object.assign(history.find(r => r.id === id), { status: "stopped", endedAt: "2026-12-11T10:00:00Z" });
   return { api, worker, dispatcher, repo, n, url, reg, data, history, started, agentCalls, comments, commands, end,
-    setReady: value => { ready = value; }, loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; },
+    setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
+    setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
+    setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
+    failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
+    loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; },
     setAgentValue: value => { agentValue = value; },
     holdAgent: () => {
       let enter, submit;
@@ -125,41 +160,111 @@ test("version 1 uses new workflow IDs and one agent worker", () => {
   assert.equal(s.dispatcher.opts.concurrency, 1);
 });
 
-test("dispatch only once while Ready, including after terminal completion", async () => {
-  const s = setup(), dispatch = (id, force) => run(s.api.dispatch(s.reg, s.n, id, force));
-  assert.equal(await dispatch("tick1"), true);
-  assert.equal(await dispatch("tick2", true), false);
-  s.end(s.started[0].id);
-  assert.equal(await dispatch("tick3"), false);
-  assert.equal(s.started.length, 1);
-  await run(s.api.observeNonReady(s.reg, []));
-  assert.equal(await dispatch("tick4"), true);
-  assert.equal(s.started.length, 2);
-});
+const completed = id => ({ id, state: "CLOSED", stateReason: "COMPLETED" });
+const open = id => ({ id, state: "OPEN", stateReason: null });
 
-test("explicit requeue permits a terminal item that never left Ready", async () => {
+test("terminal reservation does not require observing a non-Ready tick", async () => {
   const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick1"));
-  s.end(s.started[0].id);
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual2", true)), true);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1")), "started");
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), "active");
+  const { id, payload } = s.started[0];
+  await run(s.worker.body(payload, { id }));
+  s.end(id);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  assert.equal(s.data.has("work-item-dispatch/v1/test/repo/42"), false);
+  s.setStatus(s.n, "Ready");
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick3")), "started");
   assert.equal(s.started.length, 2);
 });
 
-test("lost start response is retried using the same key, not a second agent", async () => {
+test("lost start response does not launch a competing agent", async () => {
   const s = setup();
   s.loseStart();
   await assert.rejects(run(s.api.dispatch(s.reg, s.n, "tick1")), /Lost start/);
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), false);
-  s.end(s.started[0].id);
-  await run(s.api.dispatch(s.reg, s.n, "tick3"));
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), "active");
   assert.equal(s.started.length, 1);
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick4")), false);
+  const { id, payload } = s.started[0];
+  await run(s.worker.body(payload, { id }));
+  s.end(id);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  assert.equal(s.data.has("work-item-dispatch/v1/test/repo/42"), false);
+});
+
+test("scan only eligible Ready and dependency-resolved Blocked items", async () => {
+  const s = setup();
+  s.setReady([42, 43, 44, 45, 46, 47, 48, 49]);
+  for (const n of [44,45,46,47]) s.setStatus(n, "Blocked");
+  s.setStatus(48, "Backlog");
+  s.setDeps(43, [open("a")]);
+  s.setDeps(44, [completed("a"), open("b")]);
+  s.setDeps(45, [completed("a"), completed("b")]);
+  s.setDeps(46, [{ id: "c", state: "CLOSED", stateReason: "NOT_PLANNED" }]);
+  s.setDeps(48, [completed("a")]);
+  s.setDeps(49, [completed("a")]);
+  const result = await run(s.dispatcher.body({}, { id: "tick" }));
+  assert.deepEqual(Array.from(result, x => x.issueNumber), [42,45,49]);
+});
+
+test("blocked item resumes after all blockers close, without intermediate Ready", async () => {
+  const s = setup();
+  s.setStatus(s.n, "Blocked");
+  s.setDeps(s.n, [completed("a"), open("b")]);
+  await assert.rejects(run(s.dispatcher.body({}, { id: "tick1" })), /No actionable/);
+  s.setDeps(s.n, [completed("a"), completed("b")]);
+  await run(s.dispatcher.body({}, { id: "tick2" }));
+  const { id, payload } = s.started[0];
+  await run(s.worker.body(payload, { id }));
+  assert.equal(s.agentCalls[0].statusAtLaunch, "In Progress");
+});
+
+test("same resolved blocker set cannot cause an automatic retry loop", async () => {
+  const s = setup();
+  s.setStatus(s.n, "Blocked");
+  s.setDeps(s.n, [completed("a")]);
+  s.setAgentValue({ outcome: "blocked", summary: "Manual recovery required" });
+  await run(s.dispatcher.body({}, { id: "tick1" }));
+  const { id, payload } = s.started[0];
+  await run(s.worker.body(payload, { id }));
+  s.end(id);
+  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
+  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable/);
+  s.setDeps(s.n, [completed("a"), completed("b")]);
+  await run(s.dispatcher.body({}, { id: "tick3" }));
+  assert.equal(s.started.length, 2);
+});
+
+test("reopened dependency prevents launch during worker preflight", async () => {
+  const s = setup();
+  s.setStatus(s.n, "Blocked");
+  s.setDeps(s.n, [completed("a")]);
+  await run(s.dispatcher.body({}, { id: "tick" }));
+  const { id, payload } = s.started[0];
+  s.setDeps(s.n, [open("a")]);
+  await assert.rejects(run(s.worker.body(payload, { id })), /no longer eligible/);
+  assert.equal(s.agentCalls.length, 0);
+});
+
+test("missing dependency access fails closed", async () => {
+  const s = setup();
+  s.failDeps();
+  const result = await run(s.dispatcher.body({}, { id: "tick" }));
+  assert.match(result[0].error, /Dependency lookup failed/);
+  assert.equal(s.started.length, 0);
+});
+
+for (const failure of ["failMutation", "failReadBack"]) test(failure + " prevents agent launch", async () => {
+  const s = setup();
+  await run(s.dispatcher.body({}, { id: "tick" }));
+  const { id, payload } = s.started[0];
+  s[failure]();
+  await assert.rejects(run(s.worker.body(payload, { id })), /In Progress claim failed/);
+  assert.equal(s.agentCalls.length, 0);
 });
 
 test("active legacy workflow prevents a competing new agent", async () => {
   const s = setup();
   s.history.push({ id: "legacy", workflow: "implement-work-item", subject: s.url, status: "paused" });
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1", true)), false);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1", true)), "active");
   assert.equal(s.started.length, 0);
 });
 
@@ -194,7 +299,9 @@ test("worker receives one agent brief with an explicit completion contract in a 
   assert.ok(opts.brief.includes(s.url));
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   assert.equal(s.comments.length, 0);
-  assert.ok(!s.commands.some(c => c.args.includes("mutation") || c.args[0] === "push"));
+  assert.equal(s.agentCalls[0].statusAtLaunch, "In Progress");
+  assert.ok(s.commands.some(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))));
+  assert.ok(!s.commands.some(c => c.args[0] === "push"));
 });
 
 test("waiting for CI retains ownership and capacity until the agent submits", async () => {
@@ -210,7 +317,7 @@ test("waiting for CI retains ownership and capacity until the agent submits", as
   await gate.entered;
   // Simulate T3's active worker while the conversation is idle.
   s.history[0].status = "waiting";
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual", true)), false);
+  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual", true)), "active");
   s.setReady([42, 43, 44, 45]);
   const dispatched = await run(s.dispatcher.body({}, { id: "next-tick" }));
   assert.equal(dispatched.length, 2);
@@ -242,7 +349,7 @@ test("worker skips an item that leaves Ready before agent starts", async () => {
   await run(s.api.dispatch(s.reg, s.n, "tick"));
   const { id, payload } = s.started[0];
   s.setReady([]);
-  await assert.rejects(run(s.worker.body(payload, { id })), /no longer Ready/);
+  await assert.rejects(run(s.worker.body(payload, { id })), /no longer eligible/);
   assert.equal(s.agentCalls.length, 0);
   await run(s.worker.opts.onEnd(payload, { id, outcome: "skipped" }));
   assert.equal(s.comments.length, 0);
@@ -256,7 +363,7 @@ test("duplicate worker cannot steal the same reservation", async () => {
   assert.equal(s.agentCalls.length, 0);
 });
 
-test("agent interruption posts one actionable fallback without secrets or board mutations", async () => {
+test("agent interruption posts one actionable fallback without secrets or reverting the claim", async () => {
   const s = setup();
   await run(s.api.dispatch(s.reg, s.n, "tick"));
   const { id, payload } = s.started[0];
@@ -269,7 +376,8 @@ test("agent interruption posts one actionable fallback without secrets or board 
   assert.match(s.comments[0], /Next action/);
   assert.match(s.comments[0], /unverified/);
   assert.doesNotMatch(s.comments[0], /password=secret/);
-  assert.ok(!s.commands.some(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))));
+  assert.equal(s.status(s.n), "In Progress");
+  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))).length, 1);
 });
 
 test("dispatcher limits launches to available capacity and hides idle ticks", async () => {
@@ -279,7 +387,7 @@ test("dispatcher limits launches to available capacity and hides idle ticks", as
   const result = await run(s.dispatcher.body({}, { id: "tick" }));
   assert.equal(result.length, 2);
   assert.equal(s.started.length, 2);
-  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable Ready/);
+  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable Ready or Blocked/);
   assert.equal(s.started.length, 2);
 });
 
