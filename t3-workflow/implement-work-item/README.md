@@ -26,10 +26,12 @@ flowchart TD
     Q --> A
     A -->|Review-ready| V[Agent sets In Review]
     A -->|Genuine blocker| L[Link unresolved blockers and set Blocked]
+    A -->|Failed| H[Preserve In Progress or verified Blocked; manual recovery]
     A -->|Interrupted| F[Recovery report]
     V --> E[End and release execution claim]
     L --> E
     L --> B
+    H --> E
     F --> E
 ```
 
@@ -37,7 +39,7 @@ flowchart TD
 - Blocked items require at least one native dependency and all dependencies closed as completed. Closed as not planned/duplicate, open, unknown or inaccessible dependencies do not authorize dispatch. Backlog is never automatically pulled.
 - The worker rechecks eligibility and updates the Project status to In Progress before launching the agent. The agent verifies ownership, actual blocker resolution and existing PRs, then owns subsequent business transitions. GitHub does not provide a compare-and-set status mutation; this is a single-server coordinator, not a cross-server lock.
 - The reservation protects execution and ambiguous start acknowledgement, not a Ready episode. Terminal runs release their matching claim. A small per-item guard remembers the last attempted resolved dependency set to prevent automatic retry on the same set. If a genuine blocker recurs with the same set or requires manual intervention, inspect and move the item to Ready after resolving it; a new blocker set can auto-resume. No intermediate Backlog/Ready polling is required.
-- The agent step retains native structured returns, 45-minute quiet grace and two-hour timeout. CI pending does not complete the step. A completed run is not independent proof that the issue is Done.
+- The agent step retains native structured returns, 45-minute quiet grace and two-hour timeout. CI pending does not complete the step. Structured terminal outcomes are `review-ready`, `blocked`, and `failed`. A genuine blocker such as billing or missing permissions may have no native issue dependency; keep it Blocked for manual recovery. A submitted `failed` result is not a runtime interruption: preserve In Progress or verified Blocked, keep existing work/PR, report the failure and release the run. A completed run is not independent proof that the issue is Done.
 
 ## Backlog Properties sync
 
@@ -133,13 +135,13 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 - Configure `CONFIG.projects` with registered primary repository roots. For multiple matching linked boards use `{ path: "/path/to/repo", boardId: "PVT_..." }`.
 - The board must have Ready, In Progress and Blocked status options (configurable names). The authenticated `gh` identity requires issue/dependency and Project read/write access for metadata imports.
 - Install the updated `agentic-sdlc` skill. Use native GitHub issue dependencies; preserve completed links for traceability. If an actionable blocker cannot be linked, report manual recovery rather than creating a fake relationship.
-- Drain existing active runs and disable old scheduling before replacing `~/.t3/workflows/implement-work-item.ts`. Workflow IDs and version remain unchanged. Old terminal reservations with a run ID no longer prevent dispatch; do not clear active claims.
+- Drain existing active runs and disable old scheduling before replacing `~/.t3/workflows/implement-work-item.ts`. Workflow IDs and version remain unchanged. Old terminal reservations with a run ID no longer prevent dispatch; do not clear active claims. Check the installed workflow source against the merged revision before starting new runs. An existing run may still use the schema with which its agent step started; do not assume replacing the file changes an in-flight contract. If a run rejects `blocked` or `failed`, preserve its issue/PR and reconcile the run and installed schema before requeueing; never submit a false `review-ready`.
 - Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`. For manual recovery, inspect the issue, PR and old run, resolve the blocker and move to Ready. Do not start the worker directly. The old explicit requeue payload is removed.
 - On mutation or verification failure the agent is not launched. On interruption after claim, preserve actual status and inspect the run and PR before requeueing; no automatic rollback to Ready.
 
 ## Reporting
 
-The agent comments on the issue with actual phase, completed work, validation, blockers, native relationship evidence, PR link, verified status and next action. The workflow verifies Blocked handoff status, does not overwrite it, and reports interruptions without exposing raw errors. Manual recovery is required if relationships cannot establish eligibility or the same dependency set was already attempted.
+The agent comments on the issue with actual phase, completed work, validation, blockers, native relationship evidence, PR link, verified status and next action. The workflow verifies Blocked handoff status and checks that a submitted failed result preserves In Progress or Blocked. It does not overwrite the board and reports runtime interruptions without exposing raw errors. Manual recovery is required if relationships cannot establish eligibility or the same dependency set was already attempted.
 
 ## Tests
 
