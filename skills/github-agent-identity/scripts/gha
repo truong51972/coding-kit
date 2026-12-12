@@ -1,0 +1,578 @@
+#!/usr/bin/env python3
+# github-agent-identity: managed gha executable
+"""Opt-in, repository-scoped GitHub App identity for agent workspaces.
+
+No global Git changes, background processes, or plaintext tokens in shell output.
+The local user remains the trust boundary.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from contextlib import contextmanager
+from datetime import datetime
+import fcntl
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from urllib.error import HTTPError, URLError
+from urllib.parse import quote
+from urllib.request import HTTPRedirectHandler, Request, build_opener
+
+REPO_RE = re.compile(r"[\w.-]+/[\w.-]+", re.ASCII)
+REMOTE_RE = re.compile(r"(?:https://github\.com/|git@github\.com:|ssh://git@github\.com/)([\w.-]+/[\w.-]+?)(?:\.git)?/?", re.ASCII)
+SCRIPT = Path(__file__).resolve()
+REFRESH_MARGIN = 300
+MAX_KEY_BYTES = 128 * 1024
+
+
+PROFILE = None
+PROFILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}", re.ASCII)
+MARKER = "# github-agent-identity: managed gha executable"
+TOKEN_ENV = ("GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_DEBUG")
+
+def profile_name(value):
+    if not PROFILE_RE.fullmatch(value or "") or value in ("install", "setup", "list", "version"):
+        raise ValueError("Invalid or reserved identity profile name.")
+    return value
+
+def profiles_root():
+    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config").expanduser().absolute() / "github-identity"
+
+def root():
+    return profiles_root() / profile_name(PROFILE)
+
+def private_dir(path):
+    path.mkdir(mode=0o700, parents=True, exist_ok=True)
+    info = path.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Identity directory must be owned by you and have mode 0700: " + str(path))
+    return path
+
+
+def key_path(value):
+    path = Path(value).expanduser().absolute()
+    info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+        raise ValueError("Private key must be a regular, user-owned file with mode 0600 (or 0400).")
+    return path
+
+
+def copy_private_key(source, directory):
+    """Copy the checked bytes into a private, uniquely named credential file."""
+    credentials = private_dir(directory / "credentials")
+    fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Private key must be a regular, user-owned file with mode 0600 (or 0400).")
+        data = stream.read(MAX_KEY_BYTES + 1)
+    if not data or len(data) > MAX_KEY_BYTES:
+        raise ValueError("Private key must be nonempty and at most 128 KiB.")
+    fd, name = tempfile.mkstemp(prefix="key-", suffix=".pem", dir=credentials)
+    path = Path(name)
+    try:
+        with os.fdopen(fd, "wb") as stream:
+            os.fchmod(stream.fileno(), 0o600)
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+    return path
+
+
+def managed_key(cfg, directory):
+    """Only files explicitly recorded as GHA-owned may be deleted."""
+    if not cfg or cfg.get("managed_key") is not True:
+        return None
+    path = Path(cfg["key_path"])
+    if path.parent != directory / "credentials" or not re.fullmatch(r"key-[a-zA-Z0-9_]+\.pem", path.name):
+        raise ValueError("Invalid managed credential path. Review the identity configuration.")
+    return path
+
+
+def delete_managed_key(path):
+    if path is not None:
+        # Refuse a replaced/symlinked credential directory.
+        if path.parent.exists() or path.parent.is_symlink():
+            private_dir(path.parent)
+            path.unlink(missing_ok=True)
+
+
+def read_json(path, default=None):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return default
+    with os.fdopen(fd, "r", encoding="utf-8") as stream:
+        info = os.fstat(stream.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Unsafe identity configuration/cache permissions.")
+        return json.load(stream)
+
+
+def atomic_write(path, content, mode=0o600):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False, mode="w", encoding="utf-8") as stream:
+        tmp = Path(stream.name)
+        try:
+            os.fchmod(stream.fileno(), mode)
+            stream.write(content)
+            stream.flush()
+            os.fsync(stream.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+@contextmanager
+def locked():
+    directory = private_dir(root())
+    fd = os.open(directory / "identity.lock", os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise ValueError("Unsafe identity lock.")
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        yield directory
+    finally:
+        os.close(fd)
+
+
+def saved_config():
+    if not root().exists():
+        raise ValueError("Profile not configured. Run gha setup " + PROFILE)
+    private_dir(root())
+    cfg = read_json(root() / "config.json")
+    if not cfg:
+        raise ValueError("Profile not configured. Run gha setup " + PROFILE)
+    return cfg
+
+def config():
+    cfg = saved_config()
+    key = managed_key(cfg, root())
+    if key is None:
+        raise ValueError("Invalid managed key configuration.")
+    private_dir(key.parent)
+    key_path(key)
+    return cfg
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def api(path, token=None, payload=None):
+    headers = {"Accept": "application/vnd.github+json",
+               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "github-agent-identity"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
+    data = None if payload is None else json.dumps(payload).encode()
+    if data is not None:
+        headers["Content-Type"] = "application/json"
+    request = Request("https://api.github.com" + path, data=data, headers=headers)
+    try:
+        with build_opener(NoRedirect()).open(request, timeout=20) as response:
+            return json.load(response)
+    except HTTPError as exc:
+        raise RuntimeError(f"GitHub API rejected the request (HTTP {exc.code}). Check app installation and permissions.") from None
+    except (URLError, TimeoutError):
+        raise RuntimeError("GitHub API connection failed.") from None
+
+
+def b64(data):
+    return base64.urlsafe_b64encode(data).rstrip(b"=")
+
+
+def app_jwt(app_id, pem):
+    now = int(time.time())
+    data = b".".join((b64(b'{"alg":"RS256","typ":"JWT"}'),
+                      b64(json.dumps({"iat": now - 60, "exp": now + 540, "iss": str(app_id)},
+                                     separators=(",", ":")).encode())))
+    openssl = shutil.which("openssl")
+    if not openssl:
+        raise ValueError("OpenSSL is required for GitHub App authentication.")
+    signed = subprocess.run([openssl, "dgst", "-sha256", "-sign", str(key_path(pem))],
+                            input=data, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
+    if signed.returncode or not signed.stdout:
+        raise ValueError("Unable to sign GitHub App JWT. Check the PEM file.")
+    return (data + b"." + b64(signed.stdout)).decode("ascii")
+
+
+def validate_repo(value):
+    if not REPO_RE.fullmatch(value or "") or any(part in (".", "..") for part in value.split("/")):
+        raise ValueError("Use a GitHub repository in OWNER/REPO form.")
+    return value.lower()
+
+
+def remote_repo(url):
+    match = REMOTE_RE.fullmatch(url.strip())
+    if not match:
+        raise ValueError("GitHub App identity requires a github.com HTTPS or SSH remote without embedded credentials.")
+    return validate_repo(match.group(1))
+
+
+def current_repo(cwd, *, git=None, prefix=(), env=None):
+    return origin_details(cwd, git=git, prefix=prefix, env=env)[0]
+
+
+def git_output(git, args, cwd, env=None, *, optional=False):
+    result = subprocess.run([git, *args], cwd=cwd, env=env, capture_output=True, text=True, timeout=10)
+    if result.returncode:
+        if optional:
+            return []
+        raise ValueError("Git origin discovery failed. Check the worktree and origin.")
+    return result.stdout.splitlines()
+
+
+def origin_details(cwd, *, git=None, prefix=(), env=None):
+    git = git or original_binary("git")
+    def urls(*flags):
+        values = git_output(git, [*prefix, "remote", "get-url", *flags, "--all", "origin"], cwd, env)
+        if not values:
+            raise ValueError("A Git worktree with an origin remote is required.")
+        return values
+    effective = urls() + urls("--push")
+    repo = remote_repo(effective[0])
+    if any(remote_repo(url) != repo for url in effective):
+        raise ValueError("Origin fetch and push must target the same GitHub repository.")
+    # Include raw config URLs as well as URLs rewritten by the user's existing config.
+    raw = []
+    for key in ("remote.origin.url", "remote.origin.pushurl"):
+        raw.extend(git_output(git, [*prefix, "config", "--get-all", key], cwd, env, optional=True))
+    if any(remote_repo(url) != repo for url in raw):
+        raise ValueError("Raw and effective origin URLs must target the same GitHub repository.")
+    return repo, tuple(dict.fromkeys(raw + effective))
+
+
+def expiry(value):
+    return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+
+
+def token_for(repo, fresh=False, *, jwt=None, installation=None):
+    repo = validate_repo(repo)
+    with locked() as directory:
+        cfg = config()
+        cache_path = directory / "tokens.json"
+        cache = read_json(cache_path, {}) or {}
+        entry = cache.get(repo, {})
+        if not fresh and entry.get("app_id") == cfg["app_id"] and entry.get("token"):
+            if expiry(entry["expires_at"]) > time.time() + REFRESH_MARGIN:
+                return entry["token"]
+        jwt = jwt or app_jwt(cfg["app_id"], cfg["key_path"])
+        installation = installation or api("/repos/" + repo + "/installation", jwt)
+        # Limit each token to the exact repository, not all repositories in an installation.
+        result = api(f"/app/installations/{int(installation['id'])}/access_tokens", jwt,
+                     {"repositories": [repo.split("/")[1]]})
+        if expiry(result["expires_at"]) <= time.time() + REFRESH_MARGIN or not result.get("token"):
+            raise RuntimeError("GitHub returned an unusable installation token.")
+        cache = {k: v for k, v in cache.items() if expiry(v["expires_at"]) > time.time()}
+        cache[repo] = {"app_id": cfg["app_id"], "token": result["token"], "expires_at": result["expires_at"]}
+        atomic_write(cache_path, json.dumps(cache))
+        return result["token"]
+
+
+def original_binary(name):
+    binary = shutil.which(name)
+    if not binary:
+        raise ValueError(name + " is required on PATH.")
+    with open(binary, "rb") as stream:
+        if b"# devbox: agent identity dispatcher v1" in stream.read(512):
+            raise ValueError("Remove the legacy Devbox Git/GH wrapper first (after migrating the PEM).")
+    return binary
+
+def install():
+    destination = Path.home() / ".local" / "bin" / "gha"
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    if destination.exists() or destination.is_symlink():
+        info = destination.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+            raise ValueError("Refusing to replace an unowned or non-regular gha executable.")
+        with destination.open("rb") as stream:
+            if MARKER.encode() not in stream.read(256):
+                raise ValueError("Refusing to overwrite an unrelated gha executable.")
+    if destination.resolve() != SCRIPT:
+        atomic_write(destination, SCRIPT.read_text(encoding="utf-8"), 0o755)
+    print("Installed: " + str(destination))
+    if str(destination.parent) not in os.environ.get("PATH", "").split(os.pathsep):
+        print("Ensure ~/.local/bin is on PATH, or use the absolute path.", file=sys.stderr)
+
+def register_agent(path, name, display_name):
+    path = Path(path).expanduser().absolute()
+    if path.is_symlink():
+        raise ValueError("Specify the actual instruction file, not a symlink.")
+    if not display_name.strip() or any(c in display_name for c in "\r\n`"):
+        raise ValueError("Display name must be a nonempty single line without backticks.")
+    declaration = f"You are {display_name} (`{name}`). Consult the `github-agent-identity` skill before performing GitHub operations."
+    path.parent.mkdir(parents=True, exist_ok=True)
+    old = path.read_bytes() if path.exists() else b""
+    line = declaration.encode("utf-8")
+    first, sep, rest = old.partition(b"\n")
+    managed = re.fullmatch(rb"You are .+ \(`[A-Za-z0-9_-]+`\)\. Consult the `github-agent-identity` skill before performing GitHub operations\.\r?", first)
+    if managed:
+        result = line + (b"\r\n" if first.endswith(b"\r") else b"\n") + rest
+    else:
+        result = line + b"\n" + old
+    if result != old:
+        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
+        atomic_write(path, result.decode("utf-8"), mode)
+    print("Registered identity in " + str(path))
+
+def setup(app_id, pem, display_name, agents_file):
+    if app_id <= 0:
+        raise ValueError("App ID must be positive.")
+    source = key_path(pem)
+    private_dir(profiles_root())
+    with locked() as directory:
+        config_path = directory / "config.json"
+        previous = read_json(config_path)
+        old_key = managed_key(previous, directory)
+        reuse = source == old_key
+        pem = source if reuse else copy_private_key(source, directory)
+        committed = False
+        try:
+            app = api("/app", app_jwt(app_id, pem))
+            if int(app["id"]) != app_id:
+                raise ValueError("App ID does not match the private key.")
+            slug = app["slug"]
+            if not re.fullmatch(r"[a-zA-Z0-9-]+", slug):
+                raise ValueError("Unexpected GitHub App slug.")
+            login = slug + "[bot]"
+            bot = api("/users/" + quote(login, safe=""))
+            if bot["login"].lower() != login.lower() or bot["type"] != "Bot":
+                raise ValueError("GitHub bot identity could not be verified.")
+            cfg = {"app_id": app_id, "key_path": str(pem), "managed_key": True,
+                   "login": login, "email": f"{int(bot['id'])}+{login}@users.noreply.github.com",
+                   "display_name": display_name or app.get("name") or slug}
+            private_dir(directory / "gh")
+            (directory / "tokens.json").unlink(missing_ok=True)
+            atomic_write(config_path, json.dumps(cfg))
+            committed = True
+        finally:
+            if not committed and not reuse:
+                delete_managed_key(pem)
+        if old_key is not None and old_key != pem:
+            delete_managed_key(old_key)
+    register_agent(agents_file, PROFILE, cfg["display_name"])
+    print("Configured: " + PROFILE + " (" + login + ")")
+
+def append_config(env, entries):
+    count = int(env.get("GIT_CONFIG_COUNT", "0"))
+    if not 0 <= count <= 1000 or count + len(entries) > 1000:
+        raise ValueError("Invalid or excessive GIT_CONFIG_COUNT.")
+    for key, value in entries:
+        env[f"GIT_CONFIG_KEY_{count}"] = key
+        env[f"GIT_CONFIG_VALUE_{count}"] = value
+        count += 1
+    env["GIT_CONFIG_COUNT"] = str(count)
+
+
+def base_environment(cfg):
+    env = dict(os.environ)
+    for key in (*TOKEN_ENV, "GIT_CONFIG_PARAMETERS", "GIT_TRACE", "GIT_TRACE_CURL", "GIT_CURL_VERBOSE", "GIT_TRACE_PACKET", "GIT_TRACE2", "GIT_TRACE2_EVENT", "GIT_TRACE2_PERF"):
+        env.pop(key, None)
+    env.update(GHA_PROFILE=PROFILE, GH_HOST="github.com", GH_CONFIG_DIR=str(root() / "gh"),
+               GH_PROMPT_DISABLED="1", GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="/bin/false",
+               SSH_ASKPASS="/bin/false", GIT_SSH_COMMAND="/bin/false", GIT_ALLOW_PROTOCOL="https",
+               GIT_AUTHOR_NAME=cfg["login"], GIT_AUTHOR_EMAIL=cfg["email"],
+               GIT_COMMITTER_NAME=cfg["login"], GIT_COMMITTER_EMAIL=cfg["email"])
+    return env
+
+
+def git_prefix(args):
+    """Preserve Git's leading options, including chained -C, for repository discovery."""
+    index = 0
+    while index < len(args):
+        arg = args[index]
+        if arg in ("-C", "-c", "--git-dir", "--work-tree", "--namespace"):
+            if index + 1 >= len(args):
+                raise ValueError("Missing Git global option argument.")
+            if arg == "-c":
+                key = args[index + 1].partition("=")[0].lower()
+                if key.startswith(("credential.", "url.", "http.", "remote.", "protocol.", "include.", "includeif.")) or key == "core.sshcommand":
+                    raise ValueError("Authentication-related Git -c overrides are unsupported in agent mode.")
+            index += 2
+        elif arg.startswith(("--git-dir=", "--work-tree=", "--namespace=")) or arg in (
+                "--no-pager", "--paginate", "-p", "-P", "--bare", "--no-optional-locks",
+                "--literal-pathspecs", "--glob-pathspecs", "--noglob-pathspecs", "--icase-pathspecs"):
+            index += 1
+        elif arg.startswith("-") and arg not in ("--version", "--help", "-v", "-h"):
+            raise ValueError("Unsupported Git global option in agent mode.")
+        else:
+            break
+    return args[:index], args[index:]
+
+
+def git_environment(cfg, binary, args, cwd):
+    prefix, rest = git_prefix(args)
+    env = base_environment(cfg)
+    if not rest or rest[0] in ("--version", "--help", "-v", "-h", "version", "help", "init"):
+        return env
+    clone = rest[0] == "clone"
+    if clone:
+        candidates = [value for value in rest[1:] if REMOTE_RE.fullmatch(value)]
+        if len(candidates) != 1:
+            raise ValueError("Agent clone requires one explicit github.com SSH or HTTPS URL.")
+        repo, urls = remote_repo(candidates[0]), tuple(candidates)
+    else:
+        repo, urls = origin_details(cwd, git=binary, prefix=prefix, env=env)
+    env["GHA_REPO"] = repo
+    env["GH_REPO"] = repo
+    helper = "!" + " ".join(shlex.quote(str(v)) for v in (sys.executable, SCRIPT, "_credential"))
+    # Reset configured helpers and HTTP authorization headers before installing our helper.
+    keys = git_output(binary, [*prefix, "config", "--name-only", "--get-regexp",
+                               r"^(credential(\..+)?\.(helper|usehttppath)|http(\..+)?\.extraheader)$"], cwd, env, optional=True)
+    entries = [(key, "true" if key.lower().endswith(".usehttppath") else "") for key in dict.fromkeys(keys)]
+    entries += [("credential.helper", ""), ("credential.https://github.com.helper", ""),
+                ("credential.https://github.com.helper", helper),
+                ("credential.https://github.com.useHttpPath", "true"),
+                ("http.extraHeader", ""), ("http.followRedirects", "false")]
+    for url in urls:
+        if not url.startswith("https://"):
+            # Keep owner/repo case and optional .git from the actual remote.
+            canonical = re.sub(r"^(git@github\.com:|ssh://git@github\.com/)", "https://github.com/", url)
+            entries += [("url." + canonical + ".insteadOf", url),
+                        ("url." + canonical + ".pushInsteadOf", url)]
+    append_config(env, entries)
+    if clone:
+        effective = git_output(binary, [*prefix, "ls-remote", "--get-url", urls[0]], cwd, env)
+    else:
+        effective = git_output(binary, [*prefix, "remote", "get-url", "--all", "origin"], cwd, env)
+        effective += git_output(binary, [*prefix, "remote", "get-url", "--push", "--all", "origin"], cwd, env)
+    if not effective or any(not url.startswith("https://github.com/") or remote_repo(url) != repo for url in effective):
+        raise ValueError("Conflicting Git URL rewrite: cannot safely route origin through HTTPS.")
+    return env
+
+
+def gh_repo(args, cwd, cfg):
+    targets = []
+    for index, arg in enumerate(args):
+        if arg in ("--hostname", "--host") or arg.startswith(("--hostname=", "--host=")):
+            raise ValueError("GitHub App identity is restricted to github.com; omit host overrides.")
+        if arg in ("-R", "--repo"):
+            if index + 1 >= len(args):
+                raise ValueError("Missing GitHub repository argument.")
+            targets.append(args[index + 1])
+        elif arg.startswith("--repo="):
+            targets.append(arg.split("=", 1)[1])
+        elif arg.startswith("-R") and len(arg) > 2:
+            targets.append(arg[2:])
+    if args and args[0] == "api":
+        for arg in args[1:]:
+            match = re.fullmatch(r"/?repos/([\w.-]+/[\w.-]+)(?:[/?].*)?", arg, re.ASCII)
+            if match:
+                targets.append(match.group(1))
+                break
+    targets = [validate_repo(value.removeprefix("github.com/")) for value in targets]
+    if len(set(targets)) > 1:
+        raise ValueError("Conflicting GitHub repository arguments.")
+    return targets[0] if targets else current_repo(cwd, git=original_binary("git"))
+
+
+def dispatch(name, args, cwd):
+    cfg = config()
+    binary = original_binary(name)
+    if name == "git":
+        env = git_environment(cfg, binary, args, cwd)
+    else:
+        if not args or args[0] in ("auth", "extension", "alias"):
+            raise ValueError("Unsupported GH operation for App identity.")
+        env = base_environment(cfg)
+        if args not in (["--version"], ["version"], ["--help"], ["help"]):
+            repo = gh_repo(args, cwd, cfg)
+            # GH operations that invoke Git inherit command-scoped credentials too.
+            if args[:2] == ["pr", "create"] and not any(a == "--head" or a == "-H" or a.startswith("--head=") for a in args):
+                raise ValueError("Push explicitly with gha git first, then use gh pr create --head BRANCH.")
+            if args[:2] in (["pr", "checkout"], ["repo", "clone"], ["repo", "fork"], ["repo", "sync"]):
+                raise ValueError("Use explicit gha git operations for Git transport.")
+            env.update(GH_TOKEN=token_for(repo), GH_REPO=repo, GHA_REPO=repo)
+            # Prevent nested Git from authenticating using human credentials.
+            append_config(env, [("credential.helper", ""), ("http.extraHeader", ""),
+                                ("core.askPass", "/bin/false"), ("protocol.allow", "never"),
+                                ("protocol.https.allow", "never")])
+            env["GIT_ALLOW_PROTOCOL"] = ""
+    os.execve(binary, [binary, *args], env)
+
+def credential(action):
+    if action != "get":
+        return
+    # Credential protocol input may include other credentials: never log it.
+    fields = {}
+    for line in sys.stdin:
+        if not line.strip():
+            break
+        key, sep, value = line.rstrip("\n").partition("=")
+        if sep:
+            fields[key] = value
+    repo = validate_repo(os.environ.get("GHA_REPO"))
+    if fields.get("protocol") != "https" or fields.get("host") != "github.com":
+        print("quit=1")
+        return
+    path = fields.get("path", "").removesuffix(".git").strip("/").lower()
+    if path != repo:
+        print("quit=1")
+        return
+    print("username=x-access-token\npassword=" + token_for(repo) + "\n")
+
+
+def main(argv=None):
+    global PROFILE
+    args = list(sys.argv[1:] if argv is None else argv)
+    try:
+        if args[:1] == ["_credential"]:
+            PROFILE = profile_name(os.environ.get("GHA_PROFILE"))
+            credential(args[1] if len(args) == 2 else "")
+        elif args == ["install"]:
+            install()
+        elif args == ["version"] or args == ["--version"]:
+            print("gha 1.0.0")
+        elif args == ["list"]:
+            directory = profiles_root()
+            if directory.exists():
+                private_dir(directory)
+                for path in sorted(directory.iterdir()):
+                    if PROFILE_RE.fullmatch(path.name) and not path.is_symlink() and (path / "config.json").is_file():
+                        print(path.name)
+        elif args[:1] == ["setup"]:
+            parser = argparse.ArgumentParser(prog="gha setup")
+            parser.add_argument("profile")
+            parser.add_argument("--app-id", type=int)
+            parser.add_argument("--key")
+            parser.add_argument("--name")
+            parser.add_argument("--agents-file")
+            opt = parser.parse_args(args[1:])
+            PROFILE = profile_name(opt.profile)
+            def required(value, prompt):
+                if value is not None:
+                    return value
+                if not sys.stdin.isatty():
+                    raise ValueError("Supply --app-id, --key and --agents-file in noninteractive setup.")
+                return input(prompt).strip()
+            setup(int(required(opt.app_id, "GitHub App ID: ")),
+                  required(opt.key, "Private key path: "), opt.name,
+                  required(opt.agents_file, "Instruction file path (e.g. ~/.codex/AGENTS.md): "))
+        elif len(args) >= 2 and args[1] in ("git", "gh"):
+            PROFILE = profile_name(args[0])
+            dispatch(args[1], args[2:], os.getcwd())
+        else:
+            print("Usage: gha install | list | version | setup PROFILE [options] | PROFILE git|gh [args...]")
+            return 0 if args in ([], ["--help"], ["help"]) else 2
+        return 0
+    except (ValueError, RuntimeError, OSError, KeyError, TypeError, subprocess.SubprocessError, EOFError) as exc:
+        if args[:1] == ["_credential"]:
+            print("quit=1")
+        reason = str(exc) if isinstance(exc, ValueError) and not isinstance(exc, json.JSONDecodeError) else "Authentication or execution failed."
+        print("GHA: " + reason, file=sys.stderr)
+        return 1
+
+if __name__ == "__main__":
+    raise SystemExit(main())

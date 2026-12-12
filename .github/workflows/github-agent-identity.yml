@@ -1,0 +1,26 @@
+name: GitHub Agent Identity
+
+on:
+  pull_request:
+    paths:
+      - 'skills/github-agent-identity/**'
+      - '.github/workflows/github-agent-identity.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'skills/github-agent-identity/**'
+      - '.github/workflows/github-agent-identity.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.10'
+      - run: python3 -m py_compile skills/github-agent-identity/scripts/gha
+      - run: python3 -m unittest discover -s skills/github-agent-identity/tests -v
