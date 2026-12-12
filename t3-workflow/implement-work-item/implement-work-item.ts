@@ -249,7 +249,8 @@ function remainingBody(parsed, verified, original) {
   const separator = original.includes("\r\n") ? "\r\n" : "\n";
   const before = parsed.lines.slice(0, parsed.start);
   const after = parsed.lines.slice(parsed.end);
-  if (!remaining.length) return [...before, ...after].join(separator).trimEnd() + (original.endsWith("\n") ? separator : "");
+  // Preserve every line outside the metadata section, including trailing whitespace.
+  if (!remaining.length) return [...before, ...after].join(separator);
   const fields = remaining.filter(e => e.key === "Type" || e.key === "Priority");
   const rels = remaining.filter(e => !fields.includes(e));
   const block = ["## Backlog Properties", "", ...fields.map(e => parsed.lines[e.line])];
@@ -383,7 +384,10 @@ async function syncBacklogProperties(reg) {
     } catch { result.error = "Invalid Backlog Properties relationship reference"; continue; }
     for (const property of parsed.entries) {
       try {
-        await applyProperty(reg, actual, property, items);
+        const current = await readItem(reg, item.id);
+        if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(current.content))
+          throw new Error("Property source changed");
+        await applyProperty(reg, current, property, items);
         verified.add(property.key);
       } catch { failed.push(property.key); }
     }
