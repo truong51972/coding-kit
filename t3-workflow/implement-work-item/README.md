@@ -67,21 +67,19 @@ Describe implementation results.
 
 - [ ] Verifiable requirement.
 
-## Backlog Properties
+### Backlog Properties
 
 - Type: Task
 - Priority: P1
-
-### Relationships
-
 - Blocked by: #224, #227
 - Blocking: #229
 - Parent issue: #220
 - Sub-issues: #231, #232
 ```
 
-All fields are optional; omit empty fields/section. Use exact field keys and
-the Relationships subsection for links. Use same-repository `#123` references
+All fields are optional; omit empty fields/section. Append exactly one final
+`### Backlog Properties` block containing only flat key-value bullets, with no
+subheadings or prose. Use exact field keys and same-repository `#123` references
 to real issues; no PR numbers, URLs, internal database IDs or cross-repo writes
 in V1. The examples are illustrative, not actual dependencies to apply.
 
@@ -113,17 +111,24 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 - Validate exact syntax and reference existence; check dependency and parent
   cycles before adding links. No reparenting. Coordinating parent issues with
   sub-issues are not autonomous dispatch candidates.
-- Read back every native property before consuming its line; partial failures
-  leave only pending fields, including the whole relationship list when any
-  link in it failed. Already-applied links are harmless on retry. A body edit
-  detected during the import prevents cleanup, not a rollback of verified writes.
-  GitHub does not offer an atomic compare-and-set for issue body updates;
-  avoid concurrent body edits while import is active.
+- Independent source/reference and eligibility reads run in batches of at most
+  three; reference IDs and field definitions are reused for the tick. Native
+  mutations stay sequential so cycle checks see preceding changes. Do not cache
+  mutable dependency or status observations across writes.
+- Read back each native property or relationship before consuming it. Retry
+  verification within the tick after 0.5, 1, 2 and 4 seconds when needed; never
+  blindly repeat a mutation. Partial failures leave only unverified fields or
+  targets. Continue independent targets after deterministic rejection; defer
+  remaining graph changes if a graph operation is uncertain. Already-applied
+  links are harmless on retry. A body edit detected during import prevents
+  cleanup, not rollback. GitHub has no body compare-and-set; avoid concurrent edits.
 - A pending or invalid property import pauses new dispatch for that registered
   board (an inverse relationship could affect another item). A queued worker
   also checks for pending properties before claim. Fix the issue body or native
-  conflict and the next tick retries; other registered boards continue.
-- The dispatcher journal reports synced fields and failed fields. No issue
+  conflict and the next tick retries; other registered boards continue. After
+  successful cleanup, re-read the board and dispatch in the same tick if eligible.
+- The dispatcher journal reports synced fields, partial relationship targets and
+  failed field/target reasons without raw CLI output or credentials. No issue
   comment is posted on every polling tick. Once consumed, native GitHub fields
   remain authoritative and are not overwritten by the workflow.
 - Use native tools for labels, assignees and milestones. Status is owned by the
@@ -134,7 +139,10 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
 - Configure `CONFIG.projects` with registered primary repository roots. For multiple matching linked boards use `{ path: "/path/to/repo", boardId: "PVT_..." }`.
 - The board must have Ready, In Progress and Blocked status options (configurable names). The authenticated `gh` identity requires issue/dependency and Project read/write access for metadata imports.
-- Install the updated `agentic-sdlc` skill. Use native GitHub issue dependencies; preserve completed links for traceability. If an actionable blocker cannot be linked, report manual recovery rather than creating a fake relationship.
+- Before replacing the workflow, drain pending imports or manually convert old
+  `## Backlog Properties` blocks to the flat final heading. Old syntax is rejected
+  (not silently ignored). Install the updated workflow and `agentic-sdlc` skill
+  together. Use native GitHub issue dependencies; preserve completed links for traceability. If an actionable blocker cannot be linked, report manual recovery rather than creating a fake relationship.
 - Drain existing active runs and disable old scheduling before replacing `~/.t3/workflows/implement-work-item.ts`. Workflow IDs and version remain unchanged. Old terminal reservations with a run ID no longer prevent dispatch; do not clear active claims. Check the installed workflow source against the merged revision before starting new runs. An existing run may still use the schema with which its agent step started; do not assume replacing the file changes an in-flight contract. If a run rejects `blocked` or `failed`, preserve its issue/PR and reconcile the run and installed schema before requeueing; never submit a false `review-ready`.
 - Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`. For manual recovery, inspect the issue, PR and old run, resolve the blocker and move to Ready. Do not start the worker directly. The old explicit requeue payload is removed.
 - On mutation or verification failure the agent is not launched. On interruption after claim, preserve actual status and inspect the run and PR before requeueing; no automatic rollback to Ready.
@@ -150,4 +158,4 @@ node --experimental-strip-types --check t3-workflow/implement-work-item/implemen
 node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 ```
 
-The mocked suite covers Backlog Properties parsing, native imports, partial failure, authorization, conflict and cycle detection, zero-capacity synchronization, pending inverse relationship protection, eligibility, auto-resume, stale/reopened dependencies, claim mutation/read-back, execution deduplication, retry guard and CI watcher ownership. Before unattended dispatch, smoke-test the real T3 runtime with a controlled Ready issue and a Blocked issue linked to an open blocker; close it as completed and verify exactly one resumed worker.
+The mocked suite covers flat Backlog Properties parsing, same-tick recovery from stale reads, per-target partial reconciliation, native imports, partial failure, authorization, conflict and cycle detection, zero-capacity synchronization, pending inverse relationship protection, eligibility, auto-resume, stale/reopened dependencies, claim mutation/read-back, execution deduplication, retry guard and CI watcher ownership. Before unattended dispatch, smoke-test the real T3 runtime with a controlled Ready issue and a Blocked issue linked to an open blocker; close it as completed and verify exactly one resumed worker.

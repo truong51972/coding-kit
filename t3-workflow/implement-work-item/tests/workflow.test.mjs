@@ -21,6 +21,8 @@ function setup() {
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
+  const delays = [], staleDeps = new Map(), staleBodies = new Map();
+  let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failAgent = false, failMutation = false, failReadBack = false, failDeps = false;
   const issue = number => ({
     id: "issue" + number, number, state: "OPEN", body: bodies.get(number) ?? "",
@@ -119,6 +121,7 @@ function setup() {
       } else if (query.includes("addBlockedBy(input:")) {
         if (failProperty === "dependency") throw Error("Denied");
         const number = Number(arg("issue").slice(5)), blocker = arg("blocker");
+        if (dependencyLag) staleDeps.set(number, { value: [...(depMap.get(number) ?? [])], remaining: dependencyLag });
         depMap.set(number, [...(depMap.get(number) ?? []), { id: blocker, state: "OPEN", stateReason: null }]);
         if (editDuringSync) bodies.set(number, (bodies.get(number) ?? "") + "\nConcurrent edit");
         value = { data: { addBlockedBy: { issue: { id: arg("issue") } } } };
@@ -133,6 +136,7 @@ function setup() {
           types.set(number, { id: arg("type"), name: "Task" });
         } else {
           if (failProperty === "body") throw Error("Denied");
+          if (bodyLag) staleBodies.set(number, { value: bodies.get(number), remaining: bodyLag });
           bodies.set(number, arg("body"));
         }
         value = { data: { updateIssue: { issue: { id: arg("issue") } } } };
@@ -155,11 +159,14 @@ function setup() {
         value = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id } } } };
       } else if (query.includes("issueDependenciesSummary")) {
         if (failDeps) throw Error("Dependency access denied");
-        const id = arg("id"), deps = depMap.get(Number(id.slice(5))) ?? [];
+        const id = arg("id"), number = Number(id.slice(5)), stale = staleDeps.get(number);
+        const deps = stale?.remaining > 0 ? (stale.remaining--, stale.value) : depMap.get(number) ?? [];
         value = { data: { node: { id, issueDependenciesSummary: { totalBlockedBy: deps.length },
           blockedBy: { totalCount: deps.length, pageInfo, nodes: deps } } } };
       } else if (query.includes("on Issue { id number state body")) {
-        value = { data: { node: issue(Number(arg("id").slice(5))) } };
+        const number = Number(arg("id").slice(5)), node = issue(number), stale = staleBodies.get(number);
+        if (stale?.remaining > 0) { stale.remaining--; node.body = stale.value; }
+        value = { data: { node } };
       } else if (query.includes("on ProjectV2Item {")) {
         const number = Number(arg("id").slice(4));
         value = { data: { node: item(number) } };
@@ -173,7 +180,7 @@ function setup() {
     return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
   };
   const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
-    execFile: () => {}, promisify: () => execute, realpath: async p => p, process, console });
+    execFile: () => {}, promisify: () => execute, realpath: async p => p, delay: async ms => { delays.push(ms); }, process, console });
   vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={dispatch,eligibleItems,dependencies,claim,briefFor,fallbackReport,entry,execution,guard,pages,parseBacklogProperties,remainingBody,syncBacklogProperties};', ctx);
   const api = ctx.api;
   const dispatch = api.dispatch;
@@ -188,6 +195,7 @@ function setup() {
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
     setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
     setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents, depMap,
+    delays, setLag: (deps, body) => { dependencyLag = deps; bodyLag = body; },
     setAuthor: (n, author) => authors.set(n, author), setEditor: (n, editor) => editors.set(n, editor),
     failProperty: value => { failProperty = value; }, editDuringSync: () => { editDuringSync = true; },
     setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
@@ -345,7 +353,7 @@ test("worker receives one agent brief with an explicit completion contract in a 
   assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked", "failed"]);
   assert.ok(opts.returns.summary);
   assert.match(opts.brief, /end your turn without submitting the workflow result/);
-  assert.match(opts.brief, /pending CI alone is not a blocker/);
+  assert.match(opts.brief, /pending CI alone is not a blocker/i);
   assert.match(opts.brief, /agentic-sdlc/);
   assert.match(opts.brief, /deployment checks/);
   assert.ok(opts.brief.includes(s.url));
@@ -407,7 +415,7 @@ test("billing blocker without a dependency is accepted and requires manual recov
   assert.equal(s.depMap.get(s.n), undefined);
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   s.end(id);
-  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
   assert.equal(s.started.length, 1);
   assert.equal(s.comments.length, 0);
 });
@@ -423,7 +431,7 @@ for (const status of ["In Progress", "Blocked"]) test("failed result preserves "
   assert.equal(s.status(s.n), status);
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   s.end(id);
-  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
   assert.equal(s.started.length, 1);
   assert.equal(s.comments.length, 0);
   assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
@@ -500,22 +508,25 @@ test("pagination rejects missing or repeated cursors", async () => {
   await assert.rejects(s.api.pages(async () => ({ nodes: [], pageInfo: { hasNextPage: true, endCursor: "same" } })), /Invalid pagination cursor/);
 });
 
-const properties = (...lines) => ["## Objective", "", "Preserve this text.", "", "## Backlog Properties", "", ...lines].join("\n");
+const properties = (...lines) => ["## Objective", "", "Preserve this text.", "", "### Backlog Properties", "", ...lines].join("\n");
 test("Backlog Properties parser rejects unknown fields, duplicates and non-native references", () => {
   const s = setup();
   const parse = s.api.parseBacklogProperties;
   assert.equal(parse("No metadata"), null);
-  assert.equal(parse("~~~markdown\n## Backlog Properties\n- Type: Task\n~~~"), null);
-  assert.equal(parse("<!--\n## Backlog Properties\n- Type: Task\n-->"), null);
+  assert.equal(parse("~~~markdown\n### Backlog Properties\n- Type: Task\n~~~"), null);
+  assert.equal(parse("<!--\n### Backlog Properties\n- Type: Task\n-->"), null);
   for (const body of [
     properties("- Status: Ready"),
+    "## Backlog Properties\n- Priority: P0",
+    properties("### Relationships", "- Blocking: #43"),
+    properties("- Priority: P0", "## Notes", "No metadata after this heading"),
     properties("- Priority: P1", "- Priority: P0"),
-    properties("### Relationships", "- Blocked by: #1, #1"),
-    properties("### Relationships", "- Parent issue: #1, #2"),
-    properties("### Relationships", "- Blocked by: other/repo#1"),
-    properties("- Type: Task", "## Backlog Properties", "- Priority: P1"),
+    properties("- Blocked by: #1, #1"),
+    properties("- Parent issue: #1, #2"),
+    properties("- Blocked by: other/repo#1"),
+    properties("- Type: Task", "### Backlog Properties", "- Priority: P1"),
   ]) assert.throws(() => parse(body));
-  const parsed = parse(properties("- Type: Task", "- Priority: P0", "### Relationships", "- Blocked by: #43, #44"));
+  const parsed = parse(properties("- Type: Task", "- Priority: P0", "- Blocked by: #43, #44"));
   assert.equal(parsed.entries.length, 3);
   assert.deepEqual(Array.from(parsed.entries[2].value), [43,44]);
 });
@@ -525,7 +536,7 @@ test("sync native type, priority and dependency on Backlog even at zero capacity
   s.setReady([42,43]);
   s.setStatus(42, "Backlog");
   s.setStatus(43, "Backlog");
-  s.setBody(42, properties("- Type: Task", "- Priority: P0", "### Relationships", "- Blocked by: #43"));
+  s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
   for (let i=0;i<3;i++) s.history.push({ id:"active"+i, workflow:"work-item-agent", status:"waiting" });
   const result = await run(s.dispatcher.body({}, { id:"sync" }));
   assert.equal(result[0].synced.length, 3);
@@ -546,7 +557,7 @@ test("sync Blocking and parent/sub-issue relationships before dispatch; parent n
   s.setStatus(42, "Backlog");
   s.setStatus(43, "Backlog");
   s.setStatus(45, "Backlog");
-  s.setBody(42, properties("### Relationships", "- Blocking: #43", "- Parent issue: #44", "- Sub-issues: #45"));
+  s.setBody(42, properties("- Blocking: #43", "- Parent issue: #44", "- Sub-issues: #45"));
   await run(s.dispatcher.body({}, { id:"sync" }));
   assert.equal(s.depMap.get(43)[0].id, "issue42");
   assert.equal(s.parents.get(42), "issue44");
@@ -558,7 +569,7 @@ test("sync dependency before dispatch so a Ready target is not launched", async 
   const s = setup();
   s.setReady([42,43]);
   s.setStatus(43, "Backlog");
-  s.setBody(43, properties("### Relationships", "- Blocking: #42"));
+  s.setBody(43, properties("- Blocking: #42"));
   await run(s.dispatcher.body({}, { id:"sync" }));
   assert.equal(s.depMap.get(42)[0].id, "issue43");
   assert.equal(s.started.length, 0);
@@ -567,7 +578,7 @@ test("sync dependency before dispatch so a Ready target is not launched", async 
 test("partial failure preserves pending metadata and native existing relationships", async () => {
   const s = setup();
   s.setReady([42,43,44]);
-  s.setBody(42, properties("- Type: Task", "- Priority: P0", "### Relationships", "- Blocked by: #43"));
+  s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
   s.setDeps(42, [open("issue44")]);
   s.failProperty("priority");
   const result = await run(s.dispatcher.body({}, { id:"partial" }));
@@ -588,7 +599,7 @@ test("untrusted author/editor, conflicting native metadata and cyclic relationsh
   for (const mode of ["author","editor","conflict","cycle","self","missing"]) {
     const s=setup();
     s.setReady([42,43]);
-    s.setBody(42, properties("- Type: Task","### Relationships","- Blocked by: #" + (mode==="self"?42:mode==="missing"?99:43)));
+    s.setBody(42, properties("- Type: Task","- Blocked by: #" + (mode==="self"?42:mode==="missing"?99:43)));
     if (mode==="author") s.setAuthor(42,"outsider");
     if (mode==="editor") s.setEditor(42,"outsider");
     if (mode==="conflict") s.types.set(42,{ id:"bug",name:"Bug" });
@@ -605,7 +616,7 @@ test("untrusted author/editor, conflicting native metadata and cyclic relationsh
 test("a concurrent body edit is not overwritten after native sync", async () => {
   const s=setup();
   s.setReady([42,43]);
-  s.setBody(42,properties("### Relationships","- Blocked by: #43"));
+  s.setBody(42,properties("- Blocked by: #43"));
   s.editDuringSync();
   const result=await run(s.dispatcher.body({}, {id:"edited"}));
   assert.match(result[0].error,/Body changed/);
@@ -618,7 +629,7 @@ test("a queued worker rechecks pending inverse metadata before claim", async () 
   const s=setup();
   s.setReady([42,43]);
   await run(s.api.dispatch(s.reg,42,"tick"));
-  s.setBody(43,properties("### Relationships","- Blocking: #42"));
+  s.setBody(43,properties("- Blocking: #42"));
   const {id,payload}=s.started[0];
   await assert.rejects(run(s.worker.body(payload,{id})),/no longer eligible/);
   assert.equal(s.agentCalls.length,0);
@@ -628,16 +639,15 @@ test("a queued worker rechecks pending inverse metadata before claim", async () 
 test("cleanup preserves non-metadata sections and whitespace", () => {
   const s = setup();
   const before = "## Objective\r\n\r\nKeep this.  \r\n\r\n";
-  const after = "## Notes\r\n\r\nPreserve this too.  \r\n\r\n";
-  const body = before + "## Backlog Properties\r\n\r\n- Type: Task\r\n\r\n" + after;
+  const body = before + "### Backlog Properties\r\n\r\n- Type: Task\r\n\r\n";
   const parsed = s.api.parseBacklogProperties(body);
-  assert.equal(s.api.remainingBody(parsed,new Set(["Type"]),body),before+after);
+  assert.equal(s.api.remainingBody(parsed,new Map([["Type",true]]),body),before.slice(0,-2));
 });
 
 test("failed body cleanup retries without repeating a verified native mutation", async () => {
   const s = setup();
   s.setReady([42,43]);
-  s.setBody(42,properties("### Relationships","- Blocked by: #43"));
+  s.setBody(42,properties("- Blocked by: #43"));
   s.failProperty("body");
   const first = await run(s.dispatcher.body({}, {id:"first"}));
   assert.match(first[0].error,/cleanup not verified/);
@@ -649,4 +659,68 @@ test("failed body cleanup retries without repeating a verified native mutation",
   assert.equal(s.depMap.get(42).length,1);
   assert.doesNotMatch(s.body(42),/Backlog Properties/);
   assert.equal(s.commands.filter(c=>c.args.some(a=>a.includes("addBlockedBy(input:"))).length,1);
+});
+
+test("stale relationship and body reads recover and dispatch in the same tick", async () => {
+  const s = setup();
+  s.setReady([42,43,44]);
+  s.setStatus(43, "Blocked");
+  s.setStatus(44, "Blocked");
+  s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44"));
+  s.setLag(2, 2);
+  const result = await run(s.dispatcher.body({}, { id: "same-tick" }));
+  assert.deepEqual(Array.from(result[0].synced), ["Priority", "Blocking"]);
+  assert.equal(result[1].issueNumber, 42);
+  assert.equal(s.started.length, 1);
+  assert.equal(s.depMap.get(43)[0].id, "issue42");
+  assert.equal(s.depMap.get(44)[0].id, "issue42");
+  assert.doesNotMatch(s.body(42), /Backlog Properties/);
+  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("addBlockedBy(input:"))).length, 2);
+  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("issue(number:"))).length, 2);
+  assert.ok(s.delays.includes(500));
+  assert.ok(s.delays.includes(1000));
+});
+
+test("partial relationship sync removes only verified targets and continues after a deterministic rejection", async () => {
+  const s = setup();
+  s.setReady([42,43,44,45]);
+  s.setStatus(43, "In Progress");
+  s.setStatus(44, "Blocked");
+  s.setStatus(45, "Blocked");
+  s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44, #45"));
+  const result = await run(s.dispatcher.body({}, { id: "partial-links" }));
+  assert.match(result[0].error, /Blocking #43: Relationship target is active/);
+  assert.deepEqual(Array.from(result[0].syncedRelationships.Blocking), [44,45]);
+  assert.match(s.body(42), /- Blocking: #43\s*$/);
+  assert.doesNotMatch(s.body(42), /#44|#45|Priority:/);
+  assert.equal(s.started.length, 0);
+  s.setStatus(43, "Blocked");
+  const next = await run(s.dispatcher.body({}, { id: "resume-links" }));
+  assert.equal(next[1].issueNumber, 42);
+  assert.equal(s.depMap.get(44).length, 1);
+  assert.equal(s.depMap.get(45).length, 1);
+});
+
+test("unconfirmed graph write defers later graph mutations and keeps metadata pending", async () => {
+  const s = setup();
+  s.setReady([42,43,44]);
+  s.setStatus(43, "Blocked");
+  s.setStatus(44, "Blocked");
+  s.setBody(42, properties("- Blocking: #43, #44"));
+  s.setLag(20, 0);
+  const result = await run(s.dispatcher.body({}, { id: "uncertain" }));
+  assert.match(result[0].error, /Blocking #43: Dependency not verified/);
+  assert.match(result[0].error, /Blocking #44: deferred/);
+  assert.equal(s.depMap.get(43).length, 1);
+  assert.equal(s.depMap.has(44), false);
+  assert.equal(s.started.length, 0);
+  assert.match(s.body(42), /#43, #44/);
+});
+
+test("legacy heading fails closed rather than silently ignoring pending metadata", async () => {
+  const s = setup();
+  s.setBody(42, "## Backlog Properties\n- Priority: P0");
+  const result = await run(s.dispatcher.body({}, { id: "legacy" }));
+  assert.match(result[0].error, /Invalid Backlog Properties/);
+  assert.equal(s.started.length, 0);
 });
