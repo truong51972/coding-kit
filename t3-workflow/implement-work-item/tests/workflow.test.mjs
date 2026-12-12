@@ -353,7 +353,7 @@ test("worker receives one agent brief with an explicit completion contract in a 
   assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked", "failed"]);
   assert.ok(opts.returns.summary);
   assert.match(opts.brief, /end your turn without submitting the workflow result/);
-  assert.match(opts.brief, /pending CI alone is not a blocker/);
+  assert.match(opts.brief, /pending CI alone is not a blocker/i);
   assert.match(opts.brief, /agentic-sdlc/);
   assert.match(opts.brief, /deployment checks/);
   assert.ok(opts.brief.includes(s.url));
@@ -415,7 +415,7 @@ test("billing blocker without a dependency is accepted and requires manual recov
   assert.equal(s.depMap.get(s.n), undefined);
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   s.end(id);
-  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
   assert.equal(s.started.length, 1);
   assert.equal(s.comments.length, 0);
 });
@@ -431,7 +431,7 @@ for (const status of ["In Progress", "Blocked"]) test("failed result preserves "
   assert.equal(s.status(s.n), status);
   await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
   s.end(id);
-  await run(s.dispatcher.body({}, { id: "next-tick" }));
+  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
   assert.equal(s.started.length, 1);
   assert.equal(s.comments.length, 0);
   assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
