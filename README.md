@@ -42,6 +42,7 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 | --- | --- |
 | [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Agentic software development lifecycle: backlog, Kanban, task ownership, PR review, acceptance evidence, release, and feedback. |
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
+| [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Opt-in GitHub App identity profiles and repository-scoped Git/GH authentication through standalone GHA. |
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Production system/developer prompts for structured extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 
 Skills have task-specific references and, where needed, helper scripts, hook adapters, examples, or tests. The agent should load relevant references on demand rather than ingesting every file.
@@ -64,6 +65,8 @@ npx skills update -g
 Use `npx skills update` for the interactive project/global update flow, or `npx skills update -p` for project-only updates. See the [CLI reference](https://github.com/vercel-labs/skills/blob/main/docs/commands.md) for all supported agents, scopes, and flags.
 
 ## Optional integrations
+
+**GitHub Agent Identity (GHA)** is opt-in and independent of the T3 workflow. Install the `github-agent-identity` skill, then follow its [setup guide](skills/github-agent-identity/SKILL.md) to install the user-local CLI and configure a verified GitHub App profile (for example, `soren`). Use `gha soren git` and `gha soren gh` for agent writes; normal human Git/GH credentials remain unchanged. Native host integrations may bypass GHA; verify their identity separately before enabling automatic comment routing.
 
 **Context Management** is a repo-level knowledge workflow, not an automatically populated memory database. Its REFLECT procedure proactively evaluates meaningful knowledge deltas (including consequential unverified assumptions) and chooses NO_CHANGE, SYNC or verified experience capture. REFLECT is an agent procedure, not an execution checkpoint. Optional, bounded Stop hooks are available for Codex/Claude, and OpenCode plugins add inline reflection reminders after supported write tools. Its activation uses a managed marker/Context Index in the target repository's `AGENTS.md`, with lazy-loaded current-state shards in `.agents/contexts/`. Follow [`init.md`](skills/context-management/references/init.md) for first-time setup. Optional host hooks re-surface routing after startup, subagent creation, or compaction; see the [hook setup guide](skills/context-management/references/hooks.md).
 
@@ -103,6 +106,7 @@ coding-kit/
 └── skills/
     ├── agentic-sdlc/
     ├── context-management/
+    ├── github-agent-identity/
     └── system-prompt-builder/
 ```
 
@@ -119,6 +123,9 @@ npx skills add . --list
 
 # Run Context Management and Experiences regression tests (stdlib unittest)
 python3 -m unittest discover -s skills/context-management/tests -v
+
+# Run GHA offline regression tests
+python3 -m unittest discover -s skills/github-agent-identity/tests -v
 ```
 
 For prompt authoring, see [`system-prompt-builder`](skills/system-prompt-builder/README.md) and its [linter](skills/system-prompt-builder/scripts/README.md). For skill validation, inspect each `SKILL.md` frontmatter and follow the relevant skill-specific tests. Keep the package's portable install flow in the upstream `skills` CLI rather than adding another installer here.
