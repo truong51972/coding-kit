@@ -112,7 +112,7 @@ function setup() {
         const id = arg("id"), deps = depMap.get(Number(id.slice(5))) ?? [];
         value = { data: { node: { id, issueDependenciesSummary: { totalBlockedBy: deps.length },
           blockedBy: { totalCount: deps.length, pageInfo, nodes: deps } } } };
-      } else if (query.includes("on ProjectV2Item")) {
+      } else if (query.includes("on ProjectV2Item {")) {
         const number = Number(arg("id").slice(4));
         value = { data: { node: item(number) } };
       } else value = { data: { node: { closed: false, items: {
