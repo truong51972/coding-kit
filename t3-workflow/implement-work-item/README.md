@@ -1,45 +1,111 @@
-# Dependency-aware work-item dispatch · V1
+# Stateful native work-item dispatcher · V2
 
-T3 Code [v0.1.15](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md). The dispatcher scans the authoritative GitHub Project; one agent owns each dispatched issue and follows the repository instructions and `agentic-sdlc` skill.
+T3 Code [v0.1.15 workflow SDK](https://github.com/pingdotgg/t3code/blob/v0.1.15/skills/t3-workflows/SKILL.md) and [thread CLI](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/cli/thread.ts). GitHub owns work-item status, T3 owns execution, and this workflow owns dispatch and event routing.
 
-## State machine
+## Flow
 
 ```mermaid
 flowchart TD
-    T[Dispatcher tick] --> M[Sync Backlog Properties on Backlog Ready Blocked]
-    M -->|Pending or failed| S[Skip]
-    M -->|Verified| R[Ready]
-    M -->|Verified| B[Blocked]
-    R --> D{All dependencies completed?}
-    B --> X{At least one blocker and all completed?}
-    X -->|Yes| C{Capacity and execution claim}
-    D -->|Yes| C
-    D -->|No| S[Skip]
-    X -->|No| S
-    C -->|Unavailable or duplicate| S
-    C --> W[Start worker]
-    W --> P[Recheck status and relationships]
-    P -->|Eligible| I[Set and verify In Progress]
-    P -->|Not eligible| S
-    I --> A[Agent in native worktree]
-    A -->|Pending CI| Q[Retain run and slot]
-    Q --> A
-    A -->|Review-ready| V[Agent sets In Review]
-    A -->|Genuine blocker| L[Link unresolved blockers and set Blocked]
-    A -->|Failed| H[Preserve In Progress or verified Blocked; manual recovery]
-    A -->|Interrupted| F[Recovery report]
-    V --> E[End and release execution claim]
-    L --> E
-    L --> B
-    H --> E
-    F --> E
+    T[Dispatcher tick] --> S[Sync Backlog Properties]
+    S --> B[Read board and stored mappings]
+    B --> C{Existing native thread?}
+    C -->|No| E{Ready or resolved Blocked and WIP available?}
+    E -->|Yes| R[Reserve and verify In Progress]
+    R --> N[t3 thread start in native worktree]
+    N --> M[Persist thread ID]
+    C -->|Yes| F{Actionable event?}
+    F -->|Ready or new resolved blockers| A[Recheck and claim]
+    A --> Q[t3 thread send]
+    F -->|Trusted feedback or idle reminder| Q
+    F -->|Ambiguous delivery| H[Reconcile or manual recovery]
+    F -->|None| Z[End tick]
+    M --> Z
+    Q --> Z
+    N -.-> W[Native PR watcher: CI conflict merge close]
+    W -.-> Q2[Same native conversation]
 ```
 
-- Ready items require every native Blocked by dependency to be closed as completed; zero dependencies is valid.
-- Blocked items require at least one native dependency and all dependencies closed as completed. Closed as not planned/duplicate, open, unknown or inaccessible dependencies do not authorize dispatch. Backlog is never automatically pulled.
-- The worker rechecks eligibility and updates the Project status to In Progress before launching the agent. The agent verifies ownership, actual blocker resolution and existing PRs, then owns subsequent business transitions. GitHub does not provide a compare-and-set status mutation; this is a single-server coordinator, not a cross-server lock.
-- The reservation protects execution and ambiguous start acknowledgement, not a Ready episode. Terminal runs release their matching claim. A small per-item guard remembers the last attempted resolved dependency set to prevent automatic retry on the same set. If a genuine blocker recurs with the same set or requires manual intervention, inspect and move the item to Ready after resolving it; a new blocker set can auto-resume. No intermediate Backlog/Ready polling is required.
-- The agent step retains native structured returns, 45-minute quiet grace and two-hour timeout. CI pending does not complete the step. Structured terminal outcomes are `review-ready`, `blocked`, and `failed`. A genuine blocker such as billing or missing permissions may have no native issue dependency; keep it Blocked for manual recovery. A submitted `failed` result is not a runtime interruption: preserve In Progress or verified Blocked, keep existing work/PR, report the failure and release the run. A completed run is not independent proof that the issue is Done.
+One short-lived dispatcher, no worker agent workflow, no structured result schema,
+no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
+subagents, worktree setup, permissions and native watcher behavior remain native.
+Start and send omit `--wait`; sending queues without interrupting the current turn.
+
+| Event | Owner / behavior |
+| --- | --- |
+| Ready / Blocked with all native blockers completed | Dispatcher verifies eligibility, reserves and claims In Progress; creates a thread or resumes its existing mapping |
+| Issue feedback | Dispatcher forwards new trusted human comment links |
+| PR general comments / inline feedback / submitted reviews | Dispatcher forwards trusted human links when native T3 uses the human account |
+| CI, head changes, conflict, PR merge/close | Native PR watcher (ask agent to watch until merged) |
+| Idle work in progress | Dispatcher reminder after six hours, only with no active run, pending request, background task, open PR or active watcher |
+| Closed/archived/missing board item | Stop routine routing; retain mapping for audit/reopen |
+| Lost start or send acknowledgement | Reconcile; never blindly launch/send twice |
+
+WIP is the configured maximum of three open board items in In Progress or In Review,
+plus uncertain launch reservations not already counted. It is not T3 provider-level
+concurrency. Manual WIP counts. Blocked work releases its board WIP slot. Backlog
+is never pulled. Dependencies must be closed as completed; Blocked requires at
+least one dependency, and the same resolved dependency set is not retried
+automatically. No merge, deployment or issue closure by the dispatcher. The agent
+continues on the native watcher merge wake and follows repo-specific verification
+policy; a separate deployment event source is not yet wired.
+
+## Identity
+
+Configure the restored [GitHub Agent Identity skill](../../skills/github-agent-identity/SKILL.md)
+and local GHA profile `soren` before enabling unattended dispatch. The brief
+requires GHA for commits, pushes, PRs, issue and review comments, and other
+repository writes. No fallback to human repository-write credentials or native
+host write tools that bypass GHA. This is routing guidance, not a security sandbox.
+Dispatcher uses the existing authenticated `gh` for personal Project and
+dependency operations; it does not inject that credential into the thread.
+Agent board transitions require an already explicitly authorized Project-only
+credential; otherwise report the manual transition. GHA App tokens do not
+automatically authorize personal Projects.
+
+`CONFIG.commentAuthorIds` contains explicit human account IDs (default
+`125521466`, truong51972). Only GitHub User authors in this list are forwarded;
+bots, including Soren, are ignored by dispatcher. The existing property-import
+author allowlist is independent. GitHub comments posted by a connector using
+the same human account remain indistinguishable from that account's own comments.
+
+T3 0.1.15 [PR watcher source](https://github.com/pingdotgg/t3code/blob/v0.1.15/apps/server/src/orchestration-v2/pullRequestWatch.ts)
+filters remarks from the authenticated viewer (or PR author as fallback).
+Therefore `routeHumanPrFeedback: true` is the default for a human-authenticated
+T3 host. Dispatcher handles only human remarks on native-linked PRs in the
+same repository, not CI/conflicts. If native T3 is configured with a separate
+agent identity and verified to wake on human feedback, disable this flag to
+avoid duplicate notifications. Native watcher may still wake on Soren comments
+when using a human credential; agent must ignore its own bot feedback and
+reconcile the PR before acting. Verify this on the live server before enabling.
+
+## Persistent mapping and recovery
+
+Store prefix: `work-item-dispatch/v2/<owner>/<repo>/<issue>`.
+Values contain board/item ID, deterministic dispatch title, native thread ID,
+issue comment cursor, seen PR remark IDs, launch/reminder times, last attempted
+blocker fingerprint, and pending delivery metadata when applicable.
+No mirrored Kanban state, conversation history or CI result storage.
+
+Reserve before changing status or launching. A lost launch acknowledgement
+looks up the exact dispatch title in the registered native project; exactly
+one matching top-level thread is adopted, otherwise keep the reservation
+for manual recovery. Do not rename a thread while launch recovery is pending.
+Send reserves a marker before the CLI call; a lost acknowledgement is recovered
+only if the corresponding user-message marker is visible in the latest 50
+messages. An invisible queued delivery is ambiguous and is not resent.
+Replay rereads the authoritative mapping and board item before routing.
+These operations are not an atomic transaction with GitHub/T3; they fail
+closed, preferring manual reconciliation to duplicate execution.
+
+For recovery inspect `t3 workflow store list work-item-dispatch/v2/`,
+`t3 thread list --project /path/to/repo --json` and
+`t3 thread show THREAD_ID --messages 50 --json`. If the owner verifies no
+thread was created, or no delivery occurred, repair the exact entry and actual
+board status manually. Do not delete a mapping while a conversation may still
+own the work. A settled, archived, snoozed or pending-input conversation is
+not automatically woken; explicitly reopen/answer it first. Keep the native
+watcher enabled for the PR; it can stop on merge/close, user stop, exhaustion
+or read failure. Re-enable manually when required.
 
 ## Backlog Properties sync
 
@@ -81,7 +147,7 @@ All fields are optional; omit empty fields/section. Append exactly one final
 `### Backlog Properties` block containing only flat key-value bullets, with no
 subheadings or prose. Use exact field keys and same-repository `#123` references
 to real issues; no PR numbers, URLs, internal database IDs or cross-repo writes
-in V1. The examples are illustrative, not actual dependencies to apply.
+in V2. The examples are illustrative, not actual dependencies to apply.
 
 | Property | Native GitHub mapping |
 | --- | --- |
@@ -123,8 +189,8 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   links are harmless on retry. A body edit detected during import prevents
   cleanup, not rollback. GitHub has no body compare-and-set; avoid concurrent edits.
 - A pending or invalid property import pauses new dispatch for that registered
-  board (an inverse relationship could affect another item). A queued worker
-  also checks for pending properties before claim. Fix the issue body or native
+  board (an inverse relationship could affect another item). The dispatcher
+  also rechecks pending properties before each claim. Fix the issue body or native
   conflict and the next tick retries; other registered boards continue. After
   successful cleanup, re-read the board and dispatch in the same tick if eligible.
 - The dispatcher journal reports synced fields, partial relationship targets and
@@ -133,23 +199,34 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   remain authoritative and are not overwritten by the workflow.
 - Use native tools for labels, assignees and milestones. Status is owned by the
   SDLC lifecycle. Iteration, size, estimate and other property types are outside
-  this V1 contract. Existing legacy prose sections are not migrated automatically.
+  this contract. Existing legacy prose sections are not migrated automatically.
 
 ## Setup and operation
 
-- Configure `CONFIG.projects` with registered primary repository roots. For multiple matching linked boards use `{ path: "/path/to/repo", boardId: "PVT_..." }`.
-- The board must have Ready, In Progress and Blocked status options (configurable names). The authenticated `gh` identity requires issue/dependency and Project read/write access for metadata imports.
-- Before replacing the workflow, drain pending imports or manually convert old
-  `## Backlog Properties` blocks to the flat final heading. Old syntax is rejected
-  (not silently ignored). Install the updated workflow and `agentic-sdlc` skill
-  together. Use native GitHub issue dependencies; preserve completed links for traceability. If an actionable blocker cannot be linked, report manual recovery rather than creating a fake relationship.
-- Drain existing active runs and disable old scheduling before replacing `~/.t3/workflows/implement-work-item.ts`. Workflow IDs and version remain unchanged. Old terminal reservations with a run ID no longer prevent dispatch; do not clear active claims. Check the installed workflow source against the merged revision before starting new runs. An existing run may still use the schema with which its agent step started; do not assume replacing the file changes an in-flight contract. If a run rejects `blocked` or `failed`, preserve its issue/PR and reconcile the run and installed schema before requeueing; never submit a false `review-ready`.
-- Manual scan: `t3 workflow start work-item-dispatcher --input '{}'`. For manual recovery, inspect the issue, PR and old run, resolve the blocker and move to Ready. Do not start the worker directly. The old explicit requeue payload is removed.
-- On mutation or verification failure the agent is not launched. On interruption after claim, preserve actual status and inspect the run and PR before requeueing; no automatic rollback to Ready.
-
-## Reporting
-
-The agent comments on the issue with actual phase, completed work, validation, blockers, native relationship evidence, PR link, verified status and next action. The workflow verifies Blocked handoff status and checks that a submitted failed result preserves In Progress or Blocked. It does not overwrite the board and reports runtime interruptions without exposing raw errors. Manual recovery is required if relationships cannot establish eligibility or the same dependency set was already attempted.
+- Configure registered primary repository roots in `CONFIG.projects`; use
+  `{ path: "/path/to/repo", boardId: "PVT_..." }` if multiple linked boards match.
+  Board status names and the human author ID allowlist must match your project.
+- Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
+  GHA and verify the local `soren` profile and repository permissions first.
+  The local T3 server must be reachable via its own `t3` CLI on PATH.
+- **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
+  runs, and reconcile any active V1 reservations or existing PRs/threads before
+  replacing `~/.t3/workflows/implement-work-item.ts`. V2 registers only
+  `work-item-dispatcher` (version 2); do not replace the V1 file while its runs
+  still need its definitions. Legacy active workers prevent new dispatch,
+  unresolved legacy reservations block the affected item, and the old blocker
+  guard is respected. V1 thread mappings are not silently inferred. For
+  existing work in progress, finish the old native conversation or reconcile
+  its ownership manually before making it Ready.
+- Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
+  `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
+  Ready issue, native launch and project defaults, GHA author on a real comment,
+  queue delivery, human PR feedback, Soren comment filtering, watcher conflict
+  wake, blocker resume and persistent state after restart. Then enable the
+  interval. The checked-in default retains the existing automatic schedule.
+- The agent reports actual evidence, PR, blockers, board status and next action
+  in the same conversation and on GitHub through GHA; the dispatcher journal
+  reports coordination results without posting fallback comments as the owner.
 
 ## Tests
 
@@ -158,4 +235,8 @@ node --experimental-strip-types --check t3-workflow/implement-work-item/implemen
 node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 ```
 
-The mocked suite covers flat Backlog Properties parsing, same-tick recovery from stale reads, per-target partial reconciliation, native imports, partial failure, authorization, conflict and cycle detection, zero-capacity synchronization, pending inverse relationship protection, eligibility, auto-resume, stale/reopened dependencies, claim mutation/read-back, execution deduplication, retry guard and CI watcher ownership. Before unattended dispatch, smoke-test the real T3 runtime with a controlled Ready issue and a Blocked issue linked to an open blocker; close it as completed and verify exactly one resumed worker.
+Mocked tests cover metadata import and native dependency checks, persistent
+launch/resume, capacity, old worker protection, missing acknowledgement,
+replayed delivery, human/bot comment routing including linked PR reviews,
+pending input and idle reminder guards. Live T3 v0.1.15, GHA installation,
+native watcher identity and deployment-event integration are separate checks.

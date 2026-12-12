@@ -16,14 +16,14 @@ async function run(gen) {
   return next.value;
 }
 function setup() {
-  const data = new Map(), history = [], defs = [], started = [], agentCalls = [], comments = [], commands = [];
+  const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [];
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
   let dependencyLag = 0, bodyLag = 0;
-  let failStart = false, failAgent = false, failMutation = false, failReadBack = false, failDeps = false;
+  let failStart = false, failMutation = false, failReadBack = false, failDeps = false;
   const issue = number => ({
     id: "issue" + number, number, state: "OPEN", body: bodies.get(number) ?? "",
     author: { login: authors.get(number) ?? "truong51972" }, editor: editors.has(number) ? { login: editors.get(number) } : null,
@@ -36,7 +36,11 @@ function setup() {
     content: issue(number),
     project: { id: "board", closed: false },
   });
-  let agentValue = { outcome: "review-ready", summary: "Agent report posted" }, pendingAgent, agentStatus;
+  const threads = new Map(), sent = [], issueCommentRows = new Map(), prRows = new Map();
+  let loseSend = false, hideSend = false;
+  const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
+    pendingRequestCount:0,activeRunId:null,archived:false,settled:false,snoozed:false,
+    pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[]});
   const option = value => value === undefined ? { none: true } : { value };
   const store = {
     entry: key => ({
@@ -74,34 +78,37 @@ function setup() {
         && (!filters.subject || filters.subject === r.subject)
         && (!filters.status || filters.status === r.status)).slice(0, 500);
     }),
-    start: (def, payload, opts) => op(() => {
-      const existing = history.find(r => r.workflow === def.name && r.key === opts.key);
-      if (existing) return { runId: existing.id };
-      const id = "run" + (started.length + 1);
-      started.push({ id, payload, ...opts });
-      history.unshift({ id, workflow: def.name, key: opts.key, subject: opts.subject, status: "running" });
-      if (failStart) { failStart = false; throw Error("Lost start acknowledgement"); }
-      return { runId: id };
-    }),
-    agent: { try: (name, opts) => op(async () => {
-      agentCalls.push({ name, opts, statusAtLaunch: statuses.get(Number(opts.title.split("#").at(-1))) });
-      if (failAgent) return { outcome: "failed", reason: "private password=secret" };
-      if (pendingAgent) {
-        pendingAgent.enter();
-        // Model T3 keeping a structured step open across idle turns.
-        if (opts.returns && opts.quiet) agentValue = await pendingAgent.result;
-      }
-      // Reject unsupported submissions rather than letting the mock bypass the native schema.
-      if (!opts.returns.outcome.includes(agentValue.outcome) || typeof agentValue.summary !== "string")
-        return { outcome: "failed", reason: "Invalid structured result" };
-      statuses.set(Number(opts.title.split("#").at(-1)), agentStatus ?? (agentValue.outcome === "blocked" ? "Blocked" : agentValue.outcome === "failed" ? "In Progress" : "In Review"));
-      return { outcome: "done", value: agentValue };
-    }) },
   };
+
   const execute = async (file, args, opts) => {
     commands.push({ file, args });
     let value;
-    if (file === "git") {
+    if (file === "t3") {
+      const action=args[1];
+      assert.equal(args.at(-1),"--json");
+      if(action==="list") value=[...threads.values()];
+      else if(action==="start") {
+        const title=args[args.indexOf("--title")+1];
+        const number=Number(/#(\d+)/.exec(title)[1]);
+        assert.equal(statuses.get(number),"In Progress");
+        const id="thread"+(started.length+1);
+        threads.set(id,nativeThread(id,title));
+        started.push({id,args,number});
+        if(failStart) {failStart=false;throw Error("Lost start acknowledgement");}
+        value={threadId:id,runId:"native"+id};
+      } else if(action==="show") {
+        const thread=threads.get(args[2]);
+        if(!thread) throw Error("Missing thread");
+        value={thread,messages:args.includes("50")?thread.messages:[],error:null};
+      } else if(action==="send") {
+        const thread=threads.get(args[2]);
+        if(!thread) throw Error("Missing thread");
+        sent.push({id:args[2],message:args[3]});
+        if(!hideSend) thread.messages.push({role:"user",text:args[3]});
+        if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
+        value={threadId:args[2],messageId:"message"+sent.length,delivery:"queued"};
+      }
+    } else if (file === "git") {
       if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
       else if (args[0] === "remote") value = "https://github.com/test/repo.git";
     } else if (args[0] === "repo") value = { nameWithOwner: repo, defaultBranchRef: { name: "main" } };
@@ -174,24 +181,28 @@ function setup() {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
     } else if (args[0] === "issue" && args[1] === "view") value = { state: "OPEN" };
-    else if (args[0] === "api" && args.includes("--slurp")) value = [comments.map(body => ({ body }))];
+    else if (args[0] === "api" && args.includes("--slurp")) {
+      const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
+      value=[match ? issueCommentRows.get(Number(match[1]))??[] : prRows.get(args.at(-1).split("?")[0])??[]];
+    }
     else if (args[0] === "issue" && args[1] === "comment") { comments.push(args.at(-1)); value = ""; }
     if (value === undefined) throw Error("Unexpected command " + args[0]);
     return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
   };
   const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
     execFile: () => {}, promisify: () => execute, realpath: async p => p, delay: async ms => { delays.push(ms); }, process, console });
-  vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={dispatch,eligibleItems,dependencies,claim,briefFor,fallbackReport,entry,execution,guard,pages,parseBacklogProperties,remainingBody,syncBacklogProperties};', ctx);
-  const api = ctx.api;
-  const dispatch = api.dispatch;
-  api.dispatch = (reg, number, tick) => dispatch(reg, {
-    itemId: "item" + number, issueNumber: number, status: statuses.get(number),
-    fingerprint: JSON.stringify((depMap.get(number) ?? []).map(d => d.id).sort()),
-  }, tick);
-  const worker = defs.find(d => d.name === "work-item-agent");
-  const dispatcher = defs.find(d => d.name === "work-item-dispatcher");
-  const end = id => Object.assign(history.find(r => r.id === id), { status: "stopped", endedAt: "2026-12-11T10:00:00Z" });
-  return { api, worker, dispatcher, repo, n, url, reg, data, history, started, agentCalls, comments, commands, end,
+  vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
+  const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
+  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,
+    state: number=>data.get("work-item-dispatch/v2/test/repo/"+number),
+    tick:id=>run(dispatcher.body({}, {id})),
+    addComment:(id,author=125521466,type="User",number=n)=> {
+      const rows=issueCommentRows.get(number)??[];
+      rows.push({id,user:{id:author,type},body:"untrusted text",created_at:new Date(Date.now()+1000).toISOString()});
+      issueCommentRows.set(number,rows);
+    },
+    prRows,
+    loseSend: hidden=>{loseSend=true;hideSend=!!hidden;},
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
     setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
     setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents, depMap,
@@ -200,56 +211,169 @@ function setup() {
     failProperty: value => { failProperty = value; }, editDuringSync: () => { editDuringSync = true; },
     setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
     failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
-    loseStart: () => { failStart = true; }, failAgent: () => { failAgent = true; },
-    setAgentValue: value => { agentValue = value; },
-    setAgentStatus: value => { agentStatus = value; },
-    holdAgent: () => {
-      let enter, submit;
-      const entered = new Promise(resolve => { enter = resolve; });
-      const result = new Promise(resolve => { submit = resolve; });
-      pendingAgent = { enter, result };
-      return { entered, submit };
-    } };
-}
+    loseStart: () => { failStart = true; } };
 
-test("version 1 uses new workflow IDs and one agent worker", () => {
-  const s = setup();
-  assert.equal(s.worker.opts.version, 1);
-  assert.equal(s.dispatcher.opts.version, 1);
-  assert.equal(s.worker.opts.concurrency, 3);
-  assert.equal(s.dispatcher.opts.concurrency, 1);
-});
+}
 
 const completed = id => ({ id, state: "CLOSED", stateReason: "COMPLETED" });
 const open = id => ({ id, state: "OPEN", stateReason: null });
 
-test("terminal reservation does not require observing a non-Ready tick", async () => {
-  const s = setup();
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1")), "started");
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), "active");
-  const { id, payload } = s.started[0];
-  await run(s.worker.body(payload, { id }));
-  s.end(id);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  assert.equal(s.data.has("work-item-dispatch/v1/test/repo/42"), false);
-  s.setStatus(s.n, "Ready");
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick3")), "started");
-  assert.equal(s.started.length, 2);
+test("v2 only registers the dispatcher, native launch has no structured result",async()=>{
+  const s=setup();
+  assert.equal(s.defs.length,1);
+  assert.equal(s.dispatcher.opts.version,2);
+  assert.equal(s.dispatcher.opts.concurrency,1);
+  await s.tick("first");
+  assert.equal(s.started.length,1);
+  const args=s.started[0].args;
+  assert.ok(args.includes("--worktree"));
+  assert.ok(args.includes("origin/main"));
+  assert.ok(!args.includes("--wait")&&!args.includes("--output-schema"));
+  assert.match(args[3],/github-agent-identity/);
+  assert.match(args[3],/native PR watcher/);
+  assert.equal(s.state(42).threadId,"thread1");
+  assert.equal(s.state(42).phase,"linked");
+  await assert.rejects(s.tick("second"),/No actionable/);
+  assert.equal(s.started.length,1);
 });
-
-test("lost start response does not launch a competing agent", async () => {
-  const s = setup();
-  s.loseStart();
-  await assert.rejects(run(s.api.dispatch(s.reg, s.n, "tick1")), /Lost start/);
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick2")), "active");
-  assert.equal(s.started.length, 1);
-  const { id, payload } = s.started[0];
-  await run(s.worker.body(payload, { id }));
-  s.end(id);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  assert.equal(s.data.has("work-item-dispatch/v1/test/repo/42"), false);
+test("lost native launch acknowledgement reconciles exact title without duplicate thread",async()=>{
+  const s=setup();s.loseStart();
+  const first=await s.tick("first");
+  assert.match(first[0].error,/Dispatch failed/);
+  assert.equal(s.state(42).phase,"launch-pending");
+  const second=await s.tick("second");
+  assert.equal(second[0].event,"recovered");
+  assert.equal(s.state(42).threadId,"thread1");
+  assert.equal(s.started.length,1);
 });
-
+test("failed claim never launches; unresolved reservation cannot be retried blindly",async()=>{
+  const s=setup();s.failMutation();
+  await s.tick("first");
+  assert.equal(s.started.length,0);
+  assert.equal(s.state(42).phase,"launch-pending");
+  const second=await s.tick("second");
+  assert.equal(second[0].error,"launch-recovery-required");
+  assert.equal(s.started.length,0);
+});
+test("legacy active worker prevents new native launch",async()=>{
+  const s=setup();s.history.push({id:"old",workflow:"work-item-agent",status:"waiting"});
+  await assert.rejects(s.tick("first"),/No actionable/);
+  assert.equal(s.started.length,0);
+});
+test("closed dependency resumes same native thread and same blocker set does not loop",async()=>{
+  const s=setup();await s.tick("first");
+  s.setStatus(42,"Blocked");s.setDeps(42,[open("a")]);
+  await assert.rejects(s.tick("blocked"),/No actionable/);
+  s.setDeps(42,[completed("a")]);
+  const second=await s.tick("unblocked");
+  assert.equal(second[0].event,"resumed");
+  assert.equal(s.status(42),"In Progress");
+  assert.equal(s.sent[0].id,"thread1");
+  s.setStatus(42,"Blocked");
+  await assert.rejects(s.tick("same"),/No actionable/);
+  s.setStatus(42,"Ready");
+  await s.tick("manual");
+  assert.equal(s.sent.length,2);
+  assert.equal(s.started.length,1);
+});
+test("trusted human comments queue once; baseline, bot and untrusted authors excluded",async()=>{
+  const s=setup();s.addComment(10);
+  await s.tick("first");
+  s.addComment(11,125521466,"Bot");s.addComment(12,999);
+  s.addComment(13);s.addComment(14,999,"Bot");
+  s.threads.get("thread1").status="running";
+  const result=await s.tick("feedback");
+  assert.equal(result[0].event,"comments");
+  assert.match(s.sent[0].message,/#issuecomment-13/);
+  assert.doesNotMatch(s.sent[0].message,/#issuecomment-(10|11|12|14)/);
+  assert.equal(s.state(42).cursor,14);
+  await assert.rejects(s.tick("again"),/No actionable/);
+  assert.equal(s.sent.length,1);
+});
+test("owner-viewer PR fallback routes trusted human general, inline and submitted review once",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1"), created=new Date(Date.now()+1000).toISOString();
+  t.pullRequests=[{repository:s.repo,number:99,url:"https://github.com/test/repo/pull/99",watching:true,state:"open"}];
+  const human={id:125521466,type:"User"};
+  s.addComment(101,125521466,"User",99);
+  // GitHub timestamps are second precision; use the launch second or later.
+  const general=s.prRows; // inline and reviews are independent streams.
+  general.set("repos/test/repo/pulls/99/comments",[
+    {id:102,user:human,created_at:created},
+    {id:103,user:{id:99,type:"Bot"},created_at:created},
+  ]);
+  general.set("repos/test/repo/pulls/99/reviews",[
+    {id:104,user:human,submitted_at:created,state:"CHANGES_REQUESTED"},
+    {id:105,user:human,submitted_at:null,state:"PENDING"},
+  ]);
+  const result=await s.tick("pr-feedback");
+  assert.equal(result[0].event,"pr-feedback");
+  assert.match(s.sent[0].message,/#issuecomment-101/);
+  assert.match(s.sent[0].message,/#discussion_r102/);
+  assert.match(s.sent[0].message,/#pullrequestreview-104/);
+  assert.doesNotMatch(s.sent[0].message,/#discussion_r103|#pullrequestreview-105/);
+  await assert.rejects(s.tick("again"),/No actionable/);
+  assert.equal(s.sent.length,1);
+});
+test("replayed route step rereads durable state instead of repeating a sent event",async()=>{
+  const s=setup();await s.tick("first");
+  const old={...s.state(42)};
+  s.addComment(10);
+  await s.tick("feedback");
+  const item={id:"item42"};
+  const replay=await run(s.api.reconcile(s.reg,old,item,undefined,true,"feedback"));
+  assert.equal(replay,"unchanged");
+  assert.equal(s.sent.length,1);
+});
+test("pending question preserves comment cursor until native thread can accept input",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");t.pendingRequestCount=1;s.addComment(10);
+  await assert.rejects(s.tick("waiting"),/No actionable/);
+  assert.equal(s.state(42).cursor,0);
+  t.pendingRequestCount=0;
+  await s.tick("answer");
+  assert.equal(s.sent.length,1);
+});
+test("lost send acknowledgement is recovered only from visible user message",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(false);
+  await s.tick("feedback");
+  assert.ok(s.state(42).pendingDelivery);
+  const r=await s.tick("recover");
+  assert.equal(r[0].event,"delivery-recovered");
+  assert.equal(s.state(42).cursor,10);
+  assert.equal(s.sent.length,1);
+});
+test("ambiguous queued message is never blindly resent",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(true);
+  await s.tick("feedback");
+  const r=await s.tick("recover");
+  assert.equal(r[0].error,"delivery-recovery-required");
+  assert.equal(s.state(42).cursor,0);
+  assert.equal(s.sent.length,1);
+});
+test("reminders skip background tasks, open PR, snoozed thread and pending questions; cooldown applies",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");
+  t.updatedAt="2020-01-01T00:00:00Z";s.state(42).lastReminderAt=0;
+  t.pendingBackgroundTasks=[{taskId:"task"}];
+  await assert.rejects(s.tick("background"),/No actionable/);
+  t.pendingBackgroundTasks=[];t.openPullRequestCount=1;
+  await assert.rejects(s.tick("pr"),/No actionable/);
+  t.openPullRequestCount=0;t.snoozed=true;
+  await assert.rejects(s.tick("snoozed"),/No actionable/);
+  t.snoozed=false;
+  const r=await s.tick("idle");
+  assert.equal(r[0].event,"reminded");
+  await assert.rejects(s.tick("cooldown"),/No actionable/);
+  assert.equal(s.sent.length,1);
+});
+test("board WIP capacity counts in-progress and in-review work",async()=>{
+  const s=setup();s.setReady([42,43,44,45,46]);
+  s.setStatus(43,"In Progress");s.setStatus(44,"In Review");
+  await s.tick("first");
+  assert.equal(s.started.length,1);
+  assert.equal(s.started[0].number,42);
+});
 test("scan only eligible Ready and dependency-resolved Blocked items", async () => {
   const s = setup();
   s.setReady([42, 43, 44, 45, 46, 47, 48, 49]);
@@ -265,241 +389,12 @@ test("scan only eligible Ready and dependency-resolved Blocked items", async () 
   assert.deepEqual(Array.from(result, x => x.issueNumber), [42,45,49]);
 });
 
-test("blocked item resumes after all blockers close, without intermediate Ready", async () => {
-  const s = setup();
-  s.setStatus(s.n, "Blocked");
-  s.setDeps(s.n, [completed("a"), open("b")]);
-  await assert.rejects(run(s.dispatcher.body({}, { id: "tick1" })), /No actionable/);
-  s.setDeps(s.n, [completed("a"), completed("b")]);
-  await run(s.dispatcher.body({}, { id: "tick2" }));
-  const { id, payload } = s.started[0];
-  await run(s.worker.body(payload, { id }));
-  assert.equal(s.agentCalls[0].statusAtLaunch, "In Progress");
-});
-
-test("same resolved blocker set cannot cause an automatic retry loop", async () => {
-  const s = setup();
-  s.setStatus(s.n, "Blocked");
-  s.setDeps(s.n, [completed("a")]);
-  s.setAgentValue({ outcome: "blocked", summary: "Manual recovery required" });
-  await run(s.dispatcher.body({}, { id: "tick1" }));
-  const { id, payload } = s.started[0];
-  await run(s.worker.body(payload, { id }));
-  s.end(id);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable/);
-  s.setDeps(s.n, [completed("a"), completed("b")]);
-  await run(s.dispatcher.body({}, { id: "tick3" }));
-  assert.equal(s.started.length, 2);
-});
-
-test("reopened dependency prevents launch during worker preflight", async () => {
-  const s = setup();
-  s.setStatus(s.n, "Blocked");
-  s.setDeps(s.n, [completed("a")]);
-  await run(s.dispatcher.body({}, { id: "tick" }));
-  const { id, payload } = s.started[0];
-  s.setDeps(s.n, [open("a")]);
-  await assert.rejects(run(s.worker.body(payload, { id })), /no longer eligible/);
-  assert.equal(s.agentCalls.length, 0);
-});
-
 test("missing dependency access fails closed", async () => {
   const s = setup();
   s.failDeps();
   const result = await run(s.dispatcher.body({}, { id: "tick" }));
   assert.match(result[0].error, /Dependency lookup failed/);
   assert.equal(s.started.length, 0);
-});
-
-for (const failure of ["failMutation", "failReadBack"]) test(failure + " prevents agent launch", async () => {
-  const s = setup();
-  await run(s.dispatcher.body({}, { id: "tick" }));
-  const { id, payload } = s.started[0];
-  s[failure]();
-  await assert.rejects(run(s.worker.body(payload, { id })), /In Progress claim failed/);
-  assert.equal(s.agentCalls.length, 0);
-});
-
-test("active legacy workflow prevents a competing new agent", async () => {
-  const s = setup();
-  s.history.push({ id: "legacy", workflow: "implement-work-item", subject: s.url, status: "paused" });
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "tick1", true)), "active");
-  assert.equal(s.started.length, 0);
-});
-
-test("truncated issue history fails closed", async () => {
-  const s = setup();
-  for (let i = 0; i < 500; i++) s.history.push({ id: String(i), workflow: "work-item-agent", subject: s.url, status: "stopped", endedAt: "now" });
-  await assert.rejects(run(s.api.dispatch(s.reg, s.n, "tick")), /truncated/);
-  assert.equal(s.started.length, 0);
-});
-
-test("worker receives one agent brief with an explicit completion contract in a native worktree", async () => {
-  const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  const result = await run(s.worker.body(payload, { id }));
-  assert.equal(result.outcome, "review-ready");
-  assert.equal(result.summary, "Agent report posted");
-  assert.equal(s.agentCalls.length, 1);
-  const { opts } = s.agentCalls[0];
-  assert.equal(opts.workspace.type, "worktree");
-  assert.equal(opts.workspace.baseRef, "origin/main");
-  assert.equal(opts.workspace.startFromOrigin, true);
-  assert.equal(opts.interactionMode, "default");
-  assert.equal(opts.timeout, "2 hours");
-  assert.equal(opts.quiet, "45 minutes");
-  assert.deepEqual(Array.from(opts.returns.outcome), ["review-ready", "blocked", "failed"]);
-  assert.ok(opts.returns.summary);
-  assert.match(opts.brief, /end your turn without submitting the workflow result/);
-  assert.match(opts.brief, /pending CI alone is not a blocker/i);
-  assert.match(opts.brief, /agentic-sdlc/);
-  assert.match(opts.brief, /deployment checks/);
-  assert.ok(opts.brief.includes(s.url));
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  assert.equal(s.comments.length, 0);
-  assert.equal(s.agentCalls[0].statusAtLaunch, "In Progress");
-  assert.ok(s.commands.some(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))));
-  assert.ok(!s.commands.some(c => c.args[0] === "push"));
-});
-
-test("waiting for CI retains ownership and capacity until the agent submits", async () => {
-  const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  const gate = s.holdAgent();
-  let finished = false;
-  const workerRun = run(s.worker.body(payload, { id })).then(result => {
-    finished = true;
-    return result;
-  });
-  await gate.entered;
-  // Simulate T3's active worker while the conversation is idle.
-  s.history[0].status = "waiting";
-  assert.equal(await run(s.api.dispatch(s.reg, s.n, "manual", true)), "active");
-  s.setReady([42, 43, 44, 45]);
-  const dispatched = await run(s.dispatcher.body({}, { id: "next-tick" }));
-  assert.equal(dispatched.length, 2);
-  assert.equal(finished, false);
-  assert.ok(s.data.has("work-item-dispatch/v1/execution/" + id));
-  gate.submit({ outcome: "review-ready", summary: "CI passed after fix" });
-  const result = await workerRun;
-  assert.equal(result.outcome, "review-ready");
-  assert.equal(result.summary, "CI passed after fix");
-  assert.equal(s.agentCalls.length, 1);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
-});
-
-test("a genuine blocked handoff preserves the submitted outcome", async () => {
-  const s = setup();
-  s.setAgentValue({ outcome: "blocked", summary: "Missing required authorization" });
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  const result = await run(s.worker.body(payload, { id }));
-  assert.equal(result.outcome, "blocked");
-  assert.equal(result.summary, "Missing required authorization");
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  assert.equal(s.comments.length, 0);
-});
-
-test("billing blocker without a dependency is accepted and requires manual recovery", async () => {
-  const s = setup();
-  s.setAgentValue({ outcome: "blocked", summary: "Hosted CI denied by billing limit" });
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  const result = await run(s.worker.body(payload, { id }));
-  assert.equal(result.outcome, "blocked");
-  assert.equal(s.status(s.n), "Blocked");
-  assert.equal(s.depMap.get(s.n), undefined);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  s.end(id);
-  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
-  assert.equal(s.started.length, 1);
-  assert.equal(s.comments.length, 0);
-});
-
-for (const status of ["In Progress", "Blocked"]) test("failed result preserves " + status + " for recovery", async () => {
-  const s = setup();
-  s.setAgentValue({ outcome: "failed", summary: "Unable to finish validation after investigation" });
-  s.setAgentStatus(status);
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  const result = await run(s.worker.body(payload, { id }));
-  assert.equal(result.outcome, "failed");
-  assert.equal(s.status(s.n), status);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "completed" }));
-  s.end(id);
-  await assert.rejects(run(s.dispatcher.body({}, { id: "next-tick" })), /SKIP: No actionable Ready or Blocked items/);
-  assert.equal(s.started.length, 1);
-  assert.equal(s.comments.length, 0);
-  assert.equal(s.data.has("work-item-dispatch/v1/execution/" + id), false);
-});
-
-test("blocked submission still requires verified Blocked status", async () => {
-  const s = setup();
-  s.setAgentValue({ outcome: "blocked", summary: "Permission denied" });
-  s.setAgentStatus("In Progress");
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  await assert.rejects(run(s.worker.body(payload, { id })), /Agent handoff status not verified/);
-  assert.equal(s.status(s.n), "In Progress");
-});
-
-test("unsupported terminal result is rejected by the schema-aware mock", async () => {
-  const s = setup();
-  s.setAgentValue({ outcome: "done", summary: "Incorrect result" });
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  await assert.rejects(run(s.worker.body(payload, { id })), /Agent execution interrupted/);
-});
-
-test("worker skips an item that leaves Ready before agent starts", async () => {
-  const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  s.setReady([]);
-  await assert.rejects(run(s.worker.body(payload, { id })), /no longer eligible/);
-  assert.equal(s.agentCalls.length, 0);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "skipped" }));
-  assert.equal(s.comments.length, 0);
-});
-
-test("duplicate worker cannot steal the same reservation", async () => {
-  const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { payload } = s.started[0];
-  await assert.rejects(run(s.worker.body(payload, { id: "duplicate" })), /No matching dispatch reservation/);
-  assert.equal(s.agentCalls.length, 0);
-});
-
-test("agent interruption posts one actionable fallback without secrets or reverting the claim", async () => {
-  const s = setup();
-  await run(s.api.dispatch(s.reg, s.n, "tick"));
-  const { id, payload } = s.started[0];
-  s.failAgent();
-  await assert.rejects(run(s.worker.body(payload, { id })), /Agent execution interrupted/);
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "stopped", reason: "password=secret" }));
-  await run(s.worker.opts.onEnd(payload, { id, outcome: "stopped" }));
-  assert.equal(s.comments.length, 1);
-  assert.match(s.comments[0], /Agent execution/);
-  assert.match(s.comments[0], /Next action/);
-  assert.match(s.comments[0], /unverified/);
-  assert.doesNotMatch(s.comments[0], /password=secret/);
-  assert.equal(s.status(s.n), "In Progress");
-  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("updateProjectV2ItemFieldValue"))).length, 1);
-});
-
-test("dispatcher limits launches to available capacity and hides idle ticks", async () => {
-  const s = setup();
-  s.setReady([42, 43, 44, 45]);
-  s.history.push({ id: "active", workflow: "work-item-agent", status: "paused" });
-  const result = await run(s.dispatcher.body({}, { id: "tick" }));
-  assert.equal(result.length, 2);
-  assert.equal(s.started.length, 2);
-  await assert.rejects(run(s.dispatcher.body({}, { id: "tick2" })), /No actionable Ready or Blocked/);
-  assert.equal(s.started.length, 2);
 });
 
 test("pagination rejects missing or repeated cursors", async () => {
@@ -623,17 +518,6 @@ test("a concurrent body edit is not overwritten after native sync", async () => 
   assert.match(s.body(42),/Concurrent edit/);
   assert.match(s.body(42),/Backlog Properties/);
   assert.equal(s.started.length,0);
-});
-
-test("a queued worker rechecks pending inverse metadata before claim", async () => {
-  const s=setup();
-  s.setReady([42,43]);
-  await run(s.api.dispatch(s.reg,42,"tick"));
-  s.setBody(43,properties("- Blocking: #42"));
-  const {id,payload}=s.started[0];
-  await assert.rejects(run(s.worker.body(payload,{id})),/no longer eligible/);
-  assert.equal(s.agentCalls.length,0);
-  assert.equal(s.status(42),"Ready");
 });
 
 test("cleanup preserves non-metadata sections and whitespace", () => {
