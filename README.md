@@ -137,7 +137,7 @@ python3 -m unittest discover -s skills/context-management/tests -v
 python3 -m unittest discover -s skills/github-agent-identity/tests -v
 ```
 
-Validate Agentic SDLC locally with its development-only dependency (use a virtual environment):
+Local Agentic SDLC validation requires Python 3.9+ and its development-only dependency (use a virtual environment). Hosted CI uses Python 3.12:
 
 ```sh
 python3 -m pip install -r skills/agentic-sdlc/evals/requirements.txt
@@ -145,6 +145,6 @@ python3 skills/agentic-sdlc/evals/lint_skill.py
 python3 -m unittest discover -s skills/agentic-sdlc/evals -p 'test_*.py' -v
 ```
 
-The hosted skill gate runs static lint only; validator fixture tests are local development checks. Neither executes agent behavior.
+The hosted skill gate runs static lint only; validator fixture tests are local development checks. Neither executes agent behavior. The link check covers simple inline relative Markdown links (including quoted titles), unique ATX heading anchors outside fenced code, and inbound links from this README and the dispatcher README to the skill. Reference-style links, duplicate heading suffixes and full GitHub slugging are not supported; this is not a repository-wide Markdown validator.
 
 For prompt authoring, see [`system-prompt-builder`](skills/system-prompt-builder/README.md) and its [linter](skills/system-prompt-builder/scripts/README.md). For skill validation, inspect each `SKILL.md` frontmatter and follow the relevant skill-specific tests. Keep the package's portable install flow in the upstream `skills` CLI rather than adding another installer here.

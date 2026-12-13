@@ -21,7 +21,7 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 
 Draft/ready operations use the native MR draft status; follow the shared [implementation procedure](../references/implementation.md).
 
-Associate the implementation item using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
+Associate exactly one implementation item using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
 
 Follow [linkage verification](../references/delivery.md#linkage-verification) for pending or unverified readback.
 

@@ -6,11 +6,27 @@ This fallback is specific to a verified registered coordinator supporting this c
 
 Prefer setting and verifying native fields directly. When the client lacks
 the necessary write capability and the registered coordinator supports import,
-append only pending properties using this exact Markdown contract. Use one final
+append only pending properties to the core work-item body using this exact Markdown contract. Use one final
 level-three heading and flat bullets only; omit unused lines and omit the whole
 block if no properties are pending:
 
 ```markdown
+## Objective
+
+Describe the desired outcome.
+
+## Scope
+
+Describe boundaries and exclusions.
+
+## Expected
+
+Describe expected implementation results.
+
+## Acceptance criteria
+
+- [ ] Verifiable requirement.
+
 ### Backlog Properties
 
 - Type: Task

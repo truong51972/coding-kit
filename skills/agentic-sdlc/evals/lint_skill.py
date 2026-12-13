@@ -50,6 +50,73 @@ def lint_frontmatter(text: str, expected_name: str) -> list[str]:
     return errors
 
 
+# Scoped inline Markdown checks, not a full Markdown parser.
+INLINE_LINK = re.compile(
+    r"\]\(([^)\s]+)(?:[ \t]+(?:\"[^\"\n]*\"|'[^'\n]*'))?[ \t]*\)"
+)
+INBOUND_DOCS = {
+    "README.md": ("SKILL.md",),
+    "t3-workflow/work-item-dispatcher/README.md": (
+        "SKILL.md", "adapters/github-backlog-import.md",
+    ),
+}
+
+
+def without_fences(text: str) -> str:
+    lines = []
+    fence = None
+    for line in text.splitlines():
+        match = re.match(r"^ {0,3}(\x60{3,}|~{3,})(.*)$", line)
+        if fence is not None:
+            if match and match[1][0] == fence[0] and len(match[1]) >= len(fence) and not match[2].strip():
+                fence = None
+            continue
+        if match:
+            fence = match[1]
+            continue
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def local_links(doc: Path):
+    for target in INLINE_LINK.findall(without_fences(doc.read_text(encoding="utf-8"))):
+        if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
+            continue
+        path, _, fragment = target.partition("#")
+        dest = (doc.parent / path).resolve() if path else doc.resolve()
+        yield target, dest, fragment
+
+
+def check_link(doc: Path, target: str, dest: Path, fragment: str, root: Path) -> list[str]:
+    if not dest.is_relative_to(root.resolve()) or not dest.exists():
+        return [f"{doc}: unresolved local link {target}"]
+    if fragment and dest.is_file() and dest.suffix == ".md":
+        headings = re.findall(r"(?m)^#{1,6} (.+)$", without_fences(dest.read_text(encoding="utf-8")))
+        slugs = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
+        if fragment not in slugs:
+            return [f"{doc}: unresolved heading {target}"]
+    return []
+
+
+def lint_inbound(repo: Path, root: Path) -> list[str]:
+    """Check only known repository docs' links into this skill."""
+    errors = []
+    for relative, required in INBOUND_DOCS.items():
+        doc = repo / relative
+        if not doc.is_file():
+            errors.append(f"Missing inbound link source {relative}")
+            continue
+        seen = set()
+        for target, dest, fragment in local_links(doc):
+            if dest.is_relative_to(root.resolve()):
+                seen.add(dest)
+                errors.extend(check_link(doc, target, dest, fragment, root))
+        for target in required:
+            if (root / target).resolve() not in seen:
+                errors.append(f"{relative}: missing inbound link to {target}")
+    return errors
+
+
 def lint(root: Path) -> list[str]:
     entry = root / "SKILL.md"
     if not entry.is_file():
@@ -67,25 +134,14 @@ def lint(root: Path) -> list[str]:
                     "move platform-specific operations to an adapter"
                 )
     for doc in sorted(root.rglob("*.md")):
-        body = re.sub(r"(?ms)^[ \t]*\x60{3}[^\n]*\n.*?^[ \t]*\x60{3}[ \t]*$", "", doc.read_text(encoding="utf-8"))
-        for target in re.findall(r"\]\(([^\s)]+)\)", body):
-            if re.match(r"^[a-zA-Z][a-zA-Z0-9+.-]*:", target):
-                continue
-            path, _, fragment = target.partition("#")
-            dest = (doc.parent / path).resolve() if path else doc
-            if not dest.is_relative_to(root.resolve()) or not dest.exists():
-                errors.append(f"{doc.relative_to(root)}: unresolved local link {target}")
-            elif fragment and dest.is_file() and dest.suffix == ".md":
-                headings = re.findall(r"(?m)^#{1,6} (.+)$", dest.read_text(encoding="utf-8"))
-                slugs = {re.sub(r"[^\w -]", "", h.lower()).replace(" ", "-") for h in headings}
-                if fragment not in slugs:
-                    errors.append(f"{doc.relative_to(root)}: unresolved heading {target}")
+        for target, dest, fragment in local_links(doc):
+            errors.extend(check_link(doc, target, dest, fragment, root))
     return errors
 
 
 if __name__ == "__main__":
-    issues = lint(ROOT)
+    issues = lint(ROOT) + lint_inbound(ROOT.parents[1], ROOT)
     if issues:
         print("\n".join(issues), file=sys.stderr)
         sys.exit(1)
-    print("Agentic SDLC structure, local links and platform boundaries OK")
+    print("Agentic SDLC structure, local/inbound links and platform boundaries OK")

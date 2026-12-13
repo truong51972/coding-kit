@@ -5,11 +5,15 @@ on:
   pull_request:
     paths:
       - 'skills/agentic-sdlc/**'
+      - 'README.md'
+      - 't3-workflow/work-item-dispatcher/README.md'
       - '.github/workflows/agentic-sdlc.yml'
   push:
     branches: [main]
     paths:
       - 'skills/agentic-sdlc/**'
+      - 'README.md'
+      - 't3-workflow/work-item-dispatcher/README.md'
       - '.github/workflows/agentic-sdlc.yml'
 
 permissions:

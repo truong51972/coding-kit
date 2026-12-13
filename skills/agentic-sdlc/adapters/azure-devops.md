@@ -32,7 +32,7 @@ Related is not a dependency. Without required structured links or eligibility ma
 
 Draft/ready operations use native draft/publish; follow the shared [implementation procedure](../references/implementation.md).
 
-Link the implementation item using native PR work-item associations (or a verified cross-system closing integration); read back the association and check for competing active PRs. Enable Complete linked work items after merging (`transitionWorkItems`) as authorized and verify the configured transition reaches successful completion, not merely Resolved. Avoid incidental transition keywords or extra linked items. Verify state/reason, intended team board and PR result independently.
+Link exactly one implementation work item using native PR work-item associations (or a verified cross-system closing integration); read back the association and check for competing active PRs. Enable Complete linked work items after merging (`transitionWorkItems`) as authorized and verify the configured transition reaches successful completion, not merely Resolved. Avoid incidental transition keywords or extra linked items. Verify state/reason, intended team board and PR result independently.
 
 Follow [linkage verification](../references/delivery.md#linkage-verification) for pending or unverified readback.
 
