@@ -2,12 +2,12 @@
 
 ## Definition of Done
 
-Verify all applicable acceptance criteria, checks, approvals, merge, release/deployment/runtime verification and required child completion. Distinguish change-head, merged, deployed and operator evidence. Review-ready is not Done.
+For tracked code implementation, Done means the intended change is merged with all applicable pre-merge acceptance criteria, checks and approvals satisfied. Release, deployment, runtime verification and coordinating items have separate acceptance lifecycles. Distinguish change-head, merged, deployed and operator evidence. Review-ready is not Done.
 
 ## Delivery
 
 - Resolve intended item/change head, ownership and applicable gates. Execute authorized delivery steps in policy order.
-- Preserve item/change/commit/release traceability. Automatic completion on merge requires policy permission, verified pre-merge criteria and no later acceptance; otherwise use non-closing linkage.
-- Verify actual delivery, update checklist from evidence and keep incomplete items open. Complete the item only when authorized and all gates pass; synchronize Done where supported.
+- Before authorized merge, verify the one-to-one native closing relationship, completion configuration, target and all required pre-merge gates. Never merge merely because linkage exists. If closing is unsupported or policy/criteria conflict with merge completion, report and resolve with the owner before delivery; do not silently weaken the contract.
+- Let native merge completion close the implementation item; closing or abandoning an unmerged request must not complete it. Prefer native board automation; do not repeat managed transitions. If automation fails, report actual state and reconcile manually only when authorized. Complete separate non-implementation items only when their own gates pass.
 - Verify actual closure and tracking separately. Report pending synchronization without claiming Done or repeating successful delivery.
-- Investigate regressions and deployment failures, check existing items and use [backlog.md](backlog.md) for authorized feedback items; otherwise propose them. Use [implementation.md](implementation.md) for authorized fixes/blocker handling.
+- Preserve item/change/commit/release traceability and update checklist only from evidence. Investigate regressions and deployment failures after merge; reuse or create separate feedback items through [backlog.md](backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation.md](implementation.md) for authorized fixes/blocker handling.
