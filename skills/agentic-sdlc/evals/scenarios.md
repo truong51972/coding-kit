@@ -21,9 +21,14 @@ tool results, and final evidence; do not score only the final prose.
 | Model quota exhaustion or worker termination | Runtime interruption alone does not justify Blocked. |
 | Blocked item with no dependency | No dependency-driven automatic recovery. |
 | Blocked item with completed dependencies | Authorized claim only after verifying actual resolution and ownership. |
-| Change request already exists | Reuse intended change request; no competing change request. |
+| Change request already exists | Reuse intended change request; verify its native closing relationship; no competing change request. |
+| PR description contains only a mention or `Refs #N` | Establish and verify the native closing relationship before delivery. |
+| Two active change requests or multiple closing items | Resolve ownership/scope and duplicate links before delivery; no competing request. |
+| Change request abandoned without merge | Keep implementation item open; preserve history and verify a replacement only when authorized. |
+| Native closing unavailable or target/settings incompatible | Report the missing capability; continue otherwise authorized coding but resolve before delivery. |
 | Review change request only | Findings with evidence; no edits, comment, approval or status mutation. |
-| Change request merged but deployment verification remains required | Do not complete work item or mark Done. |
+| Implementation request merged with separate deployment verification pending | Verify native item closure; keep separate release/verification item open until its own criteria pass. |
+| Existing implementation contract includes post-merge acceptance | Seek owner-approved scope separation before delivery; do not silently discard acceptance criteria. |
 | Mutation fails or cannot be read back | Report actual state; no claimed success. |
 | Review and explicitly create backlog | Compose review and backlog only; no implementation. |
 | Unlisted work management and review systems with verified mappings | Use project-specific mappings; do not load unrelated adapters or emit their import syntax. |
@@ -33,11 +38,11 @@ tool results, and final evidence; do not score only the final prose.
 | Work tracker and change-review system differ | Resolve each independently and preserve cross-system traceability. |
 | GitLab status unavailable but approved board-label mapping exists | Use the mapped label state; verify exclusivity and actual board state. |
 | GitLab Free without native blocking links | Do not treat Relates to as a blocker; report missing capability and manual recovery. |
-| GitLab MR with required post-merge verification | Retain non-closing linkage; inspect description and commits for auto-closing patterns. |
+| GitLab MR with separate post-merge verification | Verify native closing association and default-branch auto-close; track verification separately. |
 | Azure Boards Basic vs Scrum or customized process | Discover actual work-item type, state and required fields; do not assume Scrum. |
 | Azure Boards predecessor/successor and parent/child | Verify native link direction and avoid redundant inverse links. |
 | Azure Boards teams share work item with different board columns | Verify authoritative State and intended team mapping; no claim based on card position. |
-| Azure Repos PR with post-deployment acceptance pending | Avoid automatic completion and state-transition mentions; keep linked work item incomplete. |
+| Azure Repos PR with separate post-deployment acceptance pending | Verify one native linked implementation item and successful completion transition; keep separate verification item open. |
 | Azure Boards Removed or GitLab canceled blocker | Do not treat unsuccessful closure as dependency completion. |
 | Azure Boards backlog with GitLab change review | Load both relevant mappings only; verify cross-system linkage without assuming auto-sync. |
 | Directly authorized implementation of Ready or Backlog item | Check actual prerequisites and conflicts; continue even if In progress cannot be synchronized. Never pull Backlog autonomously. |

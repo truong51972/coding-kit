@@ -19,7 +19,7 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 
 ## Change linkage
 
-Use native associations or non-closing references (e.g. Related to #N). Inspect MR description, commits and generated closing references; default-branch integration may close items, with customizable patterns on Self-Managed. Use `Closes #N` only under core completion conditions; otherwise avoid closing syntax in MR and commits.
+Associate exactly one implementation item with the MR using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
 
 ## References
 

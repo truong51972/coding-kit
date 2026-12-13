@@ -10,7 +10,7 @@ Discover repository, Projects v2 board, field IDs/options and automation.
 | Lifecycle | Project Status (Ready may be Todo) |
 | Prerequisite / inverse | Blocked by / Blocking |
 | Hierarchy | Parent issue / Sub-issues |
-| Change request | Pull request (PR) |
+| Change request | Pull request (PR), linked through Development |
 | Completion | Issue closed as completed; mapped Done |
 
 ## Backlog metadata import
@@ -59,4 +59,4 @@ an authorized user. Keep new items in Backlog until approved.
 
 ## Change linkage
 
-Use `Closes #N` only under the core automatic-completion conditions; otherwise `Refs #N`. Recheck closing linkage after PR updates. For recovery, native Blocked by relationships must target issues closed as completed, not other closure reasons.
+Link exactly one implementation issue through Development or a supported closing keyword in the PR description (`Closes #N`, or `Closes owner/repo#N` across repositories). Verify the actual closing relationship (e.g. `closingIssuesReferences`) and absence of competing active PRs, not just description text. `Refs #N` and ordinary mentions are not sufficient. Verify the PR targets the default branch and repository auto-close is enabled; do not retarget or change settings without authorization. Recheck after relevant PR updates. After merge, verify issue closure as completed and Projects status separately; prefer built-in closed-item automation. For recovery, native Blocked by relationships must target issues closed as completed, not other closure reasons.
