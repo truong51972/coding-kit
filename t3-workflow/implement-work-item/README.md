@@ -28,7 +28,7 @@ flowchart TD
 One short-lived dispatcher, no worker agent workflow, no structured result schema,
 no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
 subagents, worktree setup, permissions and native watcher behavior remain native.
-Start omits `--wait`; event delivery uses native MCP `t3_thread_send` with `mode: queue`, never the v0.1.16 CLI `thread send` (which can answer pending agent questions).
+Start omits `--wait`; event delivery uses native MCP `t3_thread_send` with `mode: auto` (start an idle/completed thread, steer an active turn, or queue when T3 chooses), never the v0.1.16 CLI `thread send` (which can answer pending agent questions). A native PR watcher does not prevent feedback delivery; the watcher remains responsible for CI/conflicts/merge. If a question appears after the last read and T3 explicitly confirms nothing was sent, fall back to native `queue`; never answer the question or retry an ambiguous send.
 
 | Event | Owner / behavior |
 | --- | --- |
@@ -105,7 +105,7 @@ failures keep the recovery reservation. The journal identifies the failed
 operation and allowlisted/sanitized reason, never raw stderr or credentials.
 Send reserves a marker before the CLI call; a lost acknowledgement is recovered
 only if the corresponding user-message marker is visible in the latest 50
-messages. An invisible queued delivery is ambiguous and is not resent.
+messages. An invisible queued or steered delivery is ambiguous and is not resent. Accept native `started`, `steered` and `queued` acknowledgements before advancing the event cursor; a steer accepted but not yet read is still a successful native delivery.
 Replay rereads the authoritative mapping and board item before routing.
 These operations are not an atomic transaction with GitHub/T3; they fail
 closed, preferring manual reconciliation to duplicate execution.
@@ -241,7 +241,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
   native GH board transition and read-back,
-  queue delivery, human PR feedback, Soren comment filtering, watcher conflict
+  auto delivery (idle, active, native PR watcher), human PR feedback, Soren comment filtering, watcher conflict
   wake, blocker resume and persistent state after restart. Then enable the
   interval. The checked-in default retains the existing automatic schedule.
 - The agent reports actual evidence, PR, blockers, board status and next action
@@ -258,5 +258,5 @@ node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
 Mocked tests cover metadata import and native dependency checks, persistent
 launch/resume, capacity, old worker protection, missing acknowledgement,
 replayed delivery, human/bot comment routing including linked PR reviews,
-pending input and idle reminder guards, paginated legacy history, and a pending-question race during native MCP queue delivery. Live T3 v0.1.16, GHA installation,
+pending input and idle reminder guards, paginated legacy history, and a pending-question race during native MCP auto delivery with explicit queue fallback, accepted steer/queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
 native watcher identity and deployment-event integration are separate checks.
