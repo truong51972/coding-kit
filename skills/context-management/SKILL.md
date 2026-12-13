@@ -79,7 +79,8 @@ not a second lifecycle engine: a hook firing does not mean `understand`, semanti
 audit, REFLECT, `sync`, or maintenance has run, and existing hooks must not
 mutate durable context. Rulesync is the canonical registration path for Codex, Claude Code, OpenCode V2
 and Antigravity CLI. OpenCode V2 and AGY generated adapters require runtime
-smoke validation before replacing an existing native installation. They require host-specific validation and bounded
+smoke validation before replacing an existing native installation. OpenCode V1
+is no longer bundled; RuleSync owns registration and scripts own runtime logic. They require host-specific validation and bounded
 execution; neither `Stop` nor pre-compaction implies persistence happened.
 
 Keep hook output small and pointer-oriented. Re-read the managed registration
