@@ -1,7 +1,9 @@
-# Review
+# Review, triage and planning
 
-- Resolve requested project/repository, work item or change request, base/head, requirements, discussions and evidence as applicable.
-- Assess correctness, regressions, security, maintainability and tests against the contract. For backlog, assess scope, overlap, dependencies and testability.
-- Prioritize actionable findings by impact with file/line or work-item/change evidence. Separate confirmed defects, risks, questions and optional improvements; distinguish change-head, merged, deployed and operator evidence.
-- Report inspected scope, checks, missing/stale evidence, uncertainty and acceptance assessment.
-- No code edits, status changes, published comments/reviews, approval, merge, new backlog or completion without relevant authorization. Compose [backlog.md](backlog.md), [implementation.md](implementation.md) or [delivery.md](delivery.md) only when needed for authorized outcomes.
+1. Resolve requested scope, repository/item/change, base and head, contract, discussions and available evidence. Identify missing or stale evidence.
+2. For code, inspect correctness, regressions, security (trust boundaries, authorization, input validation, secrets and data exposure as relevant), maintainability and test coverage against the contract. For backlog/triage, inspect scope, overlap, real dependencies, impact and testability.
+3. Prioritize actionable findings by impact: critical (unsafe or severe failure), high (material correctness/acceptance risk), medium (bounded risk), low (minor improvement). Cite file/line or item/change evidence, impact and a targeted correction; distinguish confirmed defects, risks, questions and optional improvements. State uncertainty when evidence is incomplete.
+4. For planning, propose coherent deliverables, ordering, prerequisites and testable acceptance criteria; identify assumptions and open decisions. Follow [backlog](backlog.md) if authoring is explicitly authorized.
+5. Report inspected scope, checks actually performed, findings and acceptance assessment using the shared report fields. If no actionable findings are supported, say so and state residual risks or unverified checks; do not invent findings or imply approval.
+
+Review, triage and planning are read-only unless a specific mutation is authorized. Do not publish comments/reviews, approve, edit code, change status, create backlog, merge or complete work by inference. Compose other references only for authorized outcomes.

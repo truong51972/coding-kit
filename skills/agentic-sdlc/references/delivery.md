@@ -2,12 +2,21 @@
 
 ## Definition of Done
 
-For tracked code implementation, Done means the intended change is merged with all applicable pre-merge acceptance criteria, checks and approvals satisfied. Release, deployment, runtime verification and coordinating items have separate acceptance lifecycles. Distinguish change-head, merged, deployed and operator evidence. Review-ready is not Done.
+For tracked code implementation, Done means the intended change is merged with all applicable pre-merge acceptance criteria, checks and approvals satisfied. Release, deployment, runtime verification and coordinating items complete only when their own contract and gates pass; do not infer their completion from merge. Review-ready is not Done.
+
+## Linkage verification
+
+Read back the native closing relationship for the intended item and change request, check for competing active requests and unintended closing targets, and verify target and completion configuration. Recheck after changes affecting linkage, target or completion settings. The adapter supplies platform evidence; description text or ordinary references alone are insufficient.
+
+- Verified: proceed with the applicable gate.
+- Pending synchronization: perform bounded readback retries or cross-check authoritative native evidence; do not blindly repeat writes.
+- Confirmed mismatch: reconcile if authorized and read back again.
+- Unknown/unavailable: distinguish unverified state from a confirmed unsupported capability. Continue otherwise authorized coding, but do not deliver until linkage and completion are verified.
 
 ## Delivery
 
-- Resolve intended item/change head, ownership and applicable gates. Execute authorized delivery steps in policy order.
-- Before authorized merge, verify the one-to-one native closing relationship, completion configuration, target and all required pre-merge gates. Never merge merely because linkage exists. If closing is unsupported or policy/criteria conflict with merge completion, report and resolve with the owner before delivery; do not silently weaken the contract.
-- Let native merge completion close the implementation item; closing or abandoning an unmerged request must not complete it. Prefer native board automation; do not repeat managed transitions. If automation fails, report actual state and reconcile manually only when authorized. Complete separate non-implementation items only when their own gates pass.
-- Verify actual closure and tracking separately. Report pending synchronization without claiming Done or repeating successful delivery.
-- Preserve item/change/commit/release traceability and update checklist only from evidence. Investigate regressions and deployment failures after merge; reuse or create separate feedback items through [backlog.md](backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation.md](implementation.md) for authorized fixes/blocker handling.
+1. Resolve intended item/change head, ownership, authorization and applicable gates; follow policy order.
+2. Before authorized merge, verify linkage, completion configuration, target and required pre-merge gates on the intended revision. If capability or policy conflicts with merge completion, resolve with the owner; never silently weaken the contract.
+3. Let native merge completion close the implementation item. Closing or abandoning an unmerged request must not complete it. Prefer native board automation; do not repeat managed transitions. If automation fails, report actual state and reconcile manually only when authorized.
+4. Verify actual closure and tracking separately. Report pending synchronization without claiming Done or repeating successful delivery.
+5. Preserve item/change/commit/release traceability; update checklist only from evidence. Investigate regressions or deployment failures after merge; reuse or create separate feedback items through [backlog](backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation](implementation.md) for authorized fixes/blockers.

@@ -1,0 +1,22 @@
+name: Agentic SDLC structure
+
+on:
+  pull_request:
+    paths:
+      - 'skills/agentic-sdlc/**'
+      - '.github/workflows/agentic-sdlc.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'skills/agentic-sdlc/**'
+      - '.github/workflows/agentic-sdlc.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 skills/agentic-sdlc/evals/lint_skill.py
