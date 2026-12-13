@@ -5,7 +5,7 @@ description: Use when a coding agent has a declared GitHub App identity or needs
 
 # GitHub Agent Identity
 
-Read the identity alias from the agent instruction declaration, not from an assumed bot name. Example: ``You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.``
+Read the identity alias from the explicit thread/task declaration, not from an assumed bot name or repository instruction file. Example: ``You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.``
 
 ## Daily operations
 
@@ -29,11 +29,11 @@ Install copies the executable into ~/.local/bin/gha, without sudo or editing PAT
 ## Setup (explicit user request)
 
 ```sh
-gha setup soren --app-id 123456 --key /secure/app.pem --name "Soren the Coder" --agents-file ~/.codex/AGENTS.md
+gha setup soren --app-id 123456 --key /secure/app.pem --name "Soren the Coder"
 ```
 
-Use the actual App ID, key path and user-selected instruction file. Omit options for interactive prompts; default display name is the App name. Setup verifies the key against GitHub, copies it into private per-profile storage under `$XDG_CONFIG_HOME/github-identity` (default ~/.config/github-identity), and prepends or replaces only the identity declaration on the first line. The App must be installed on each intended repository with appropriate permissions. App authentication cannot perform user-only operations. The local user is the trust boundary.
+Use the actual App ID and key path. Omit options for interactive prompts; default display name is the App name. Setup verifies the key against GitHub and copies it into private per-profile storage under `$XDG_CONFIG_HOME/github-identity` (default ~/.config/github-identity). Setup never creates or edits agent instruction files. The caller must declare the identity in each new agent thread/task; the T3 dispatcher does so automatically. The App must be installed on each intended repository with appropriate permissions. App authentication cannot perform user-only operations. The local user is the trust boundary.
 
 ## Migrating from Devbox
 
-Before upgrading Devbox to a version without Agent Identity, exit activated agent shells, and install GHA. In a normal human shell, use the existing Devbox-managed key path (locally inspect only app_id and key_path in its config.json under $XDG_CONFIG_HOME/devbox-bootstrap/agent-identity). Run `gha setup PROFILE --app-id ID --key PATH --agents-file FILE` and verify setup succeeded. The new profile has its own verified copy of the PEM. Only then run the old `devbox agent identity remove --yes` to remove its owned Git/GH wrappers, key and cache. Remove legacy activation snippets and restart shells. If already upgraded, use the previous Devbox revision's removal command after migrating; do not blindly delete ~/.local/bin/git or gh. Run `gha PROFILE git var GIT_AUTHOR_IDENT` and `gha PROFILE gh api repos/OWNER/REPO --jq .full_name` to verify. Test real write operations in a disposable repository before relying on the identity. Skill removal does not delete the independently installed executable or credentials.
+Before upgrading Devbox to a version without Agent Identity, exit activated agent shells, and install GHA. In a normal human shell, use the existing Devbox-managed key path (locally inspect only app_id and key_path in its config.json under $XDG_CONFIG_HOME/devbox-bootstrap/agent-identity). Run `gha setup PROFILE --app-id ID --key PATH` and verify setup succeeded. The new profile has its own verified copy of the PEM. Only then run the old `devbox agent identity remove --yes` to remove its owned Git/GH wrappers, key and cache. Remove legacy activation snippets and restart shells. If already upgraded, use the previous Devbox revision's removal command after migrating; do not blindly delete ~/.local/bin/git or gh. Run `gha PROFILE git var GIT_AUTHOR_IDENT` and `gha PROFILE gh api repos/OWNER/REPO --jq .full_name` to verify. Test real write operations in a disposable repository before relying on the identity. Skill removal does not delete the independently installed executable or credentials. When upgrading from the earlier GHA setup, manually remove only its old generated identity declaration from any affected instruction file; preserve all other instructions. Existing GHA profiles remain valid. See [README.md](README.md) for permission and thread setup.
