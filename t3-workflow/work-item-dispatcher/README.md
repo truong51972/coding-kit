@@ -227,6 +227,16 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
 - Add the primary checkout to T3, then register it with the dispatcher. The host-local `work-item-dispatcher/projects.json` lives under the deployed workflow directory (normally `~/.t3/workflows/`). Each tick reads the explicit absolute-path allowlist, validates the native project via CLI, and reads `t3-workflow.json` only at registered roots. No folder scans, database access or direct MCP calls. The registry is independent of T3 add/remove/archive; update it explicitly when projects change.
 
+  From the primary repository root (not a linked worktree), register the current project without typing its absolute path:
+
+  ```bash
+  t3 workflow start work-item-dispatcher \
+    --input "{\"addProject\":\"$PWD\"}" \
+    --key "$(date +%s%N)"
+  ```
+
+  The shell expands `$PWD` to the current directory before invoking T3. Use the absolute-path form if registering or removing a different checkout:
+
   ```bash
   t3 workflow start work-item-dispatcher --input '{"addProject":"/path/to/project"}' --key "$(date +%s%N)"
   t3 workflow start work-item-dispatcher --input '{"removeProject":"/path/to/project"}' --key "$(date +%s%N)"
