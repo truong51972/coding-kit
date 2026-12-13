@@ -75,7 +75,7 @@ const knownJournalErrors = new Set([
   "In Progress transition not acknowledged", "In Progress transition not verified",
   "Thread title already exists", "Invalid thread list", "Missing native thread ID",
   "Invalid comment pagination", "Invalid comment ID", "Unexpected native thread response",
-  "Native queue request failed", "Native message acknowledgement missing"
+  "Native message request failed", "Native message acknowledgement missing"
 ]);
 function journalReason(error) {
   return knownJournalErrors.has(error?.message) ? error.message : safeReason(error);
@@ -595,7 +595,7 @@ const validThreadId = id => typeof id === "string" && id.length > 0 && id.length
 const native = async (reg, args) => JSON.parse(await cmd("t3", ["thread", ...args, "--json"], reg.project));
 const listThreads = reg => native(reg, ["list", "--project", reg.project]);
 // v0.1.16's thread send CLI answers pending questions before sending a turn.
-// Use the native MCP queue operation instead; never fall back to the CLI.
+// Use native MCP delivery instead; never fall back to the CLI.
 function deliveryTransport() {
   const endpoint = process.env.T3_DISPATCH_MCP_ENDPOINT;
   const authorization = process.env.T3_DISPATCH_MCP_AUTHORIZATION;
@@ -603,10 +603,19 @@ function deliveryTransport() {
     T3_ACP_MCP_ENDPOINT: endpoint, T3_ACP_MCP_AUTHORIZATION: authorization,
   } : null;
 }
-async function queueMessage(reg, threadId, message, transport) {
-  const response = JSON.parse(await cmd("t3", ["acp-mcp-call", "t3_thread_send",
-    JSON.stringify({threadId, message, mode:"queue"})], reg.project, transport));
-  if (response.isError || !response.structuredContent) throw new Error("Native queue request failed");
+async function sendMessage(reg, threadId, message, transport) {
+  const send = async mode => JSON.parse(await cmd("t3", ["acp-mcp-call", "t3_thread_send",
+    JSON.stringify({threadId, message, mode})], reg.project, transport));
+  let response = await send("auto");
+  // v0.1.16 explicitly rejects an agent steer if a live question appeared
+  // after our thread read. Only this confirmed no-send permits a queue fallback.
+  const failure = response.structuredContent;
+  if (failure?.code === "thread_not_sendable" &&
+      typeof failure.message === "string" &&
+      failure.message.startsWith("Nothing was sent: thread " + threadId + " is waiting on a question,")) {
+    response = await send("queue");
+  }
+  if (response.isError || !response.structuredContent) throw new Error("Native message request failed");
   return response.structuredContent;
 }
 async function readThread(reg, threadId, messages = 0) {
@@ -617,7 +626,7 @@ async function readThread(reg, threadId, messages = 0) {
 }
 function canSend(t) {
   return !t.archived && !t.settled && !t.snoozed && !t.blockedOnThreadWait &&
-    t.pendingRequestCount === 0 && ["idle", "completed", "failed", "cancelled", "interrupted", "running", "queued"].includes(t.status);
+    t.pendingRequestCount === 0 && ["idle", "completed", "failed", "cancelled", "interrupted", "preparing", "starting", "running", "queued"].includes(t.status);
 }
 function canRemind(t) {
   return canSend(t) && ["idle", "completed", "failed", "cancelled", "interrupted"].includes(t.status) &&
@@ -795,8 +804,8 @@ function deliver(reg,state,event,claimItem = null) {
       throw new Error("Delivery reservation changed");
     const transport = deliveryTransport();
     if (!transport) return "delivery-transport-required";
-    // Recheck immediately before reserving; queue mode also protects the race
-    // where the provider asks a question after this observation.
+    // Recheck immediately before reserving. Native auto chooses start, steer
+    // or queue; sendMessage handles an explicitly refused question-race steer.
     const latest = (yield* io(() => readThread(reg,state.threadId), "Delivery thread check")).thread;
     if (!canSend(latest)) return "waiting";
     if (claimItem) {
@@ -804,7 +813,7 @@ function deliver(reg,state,event,claimItem = null) {
       if (initial) return initial;
     }
     const pending = {...state,pendingDelivery:{key:event.key,patch:event.patch}};
-    // Persist before sending. Do not retry ambiguous queue acknowledgements.
+    // Persist before sending. Do not retry ambiguous delivery acknowledgements.
     yield* cell.set(pending);
     if (claimItem) {
       const rechecked = yield* io(() => preflight(reg,claimItem), "Resume pre-claim recheck");
@@ -824,9 +833,9 @@ function deliver(reg,state,event,claimItem = null) {
       yield* io(() => setInProgress(reg,claimItem.itemId), "Resume board claim");
     }
     yield* io(async () => {
-      const sent = await queueMessage(reg,state.threadId,
+      const sent = await sendMessage(reg,state.threadId,
         "[dispatcher-event:" + event.key + "]\n" + event.message,transport);
-      if (sent.threadId !== state.threadId || !sent.messageId || !["started","queued","restarted"].includes(sent.delivery))
+      if (sent.threadId !== state.threadId || !sent.messageId || !["started","queued","steered"].includes(sent.delivery))
         throw new Error("Native message acknowledgement missing");
     }, "Native event delivery");
     yield* cell.set({...state,...event.patch});
