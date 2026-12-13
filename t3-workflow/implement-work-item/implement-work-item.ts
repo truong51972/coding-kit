@@ -1,32 +1,24 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
-import { realpath } from "node:fs/promises";
+import { realpath, lstat, readFile } from "node:fs/promises";
 import { setTimeout as delay } from "node:timers/promises";
 
 const { workflow, step, runs, store, every, title, skip } = T3;
+// Host-wide scheduling and identity; repositories may not extend trust or credentials.
 const CONFIG = {
-  projects: ["/home/truong51972/projects/Omni-Agent"],
   autoDispatch: true,
   interval: "1 minutes",
   concurrency: 3,
-  // WIP includes In Progress and In Review; it is not a provider concurrency limit.
-  reviewStatus: "In Review",
-  reminderMs: 6 * 60 * 60 * 1000,
-  // Only trusted human GitHub account IDs (not display names or comment markers).
-  commentAuthorIds: [125521466],
-  agentProfile: "soren",
-  agentName: "Soren the Coder",
-  // T3 0.1.16 ignores remarks by its authenticated viewer. Keep this on
-  // for owner-authenticated T3; disable when native viewer is the agent.
-  routeHumanPrFeedback: true,
-  backlogStatus: "Backlog",
-  readyStatus: "Ready",
-  // Explicit allowlist for issue-body metadata authors and last editors.
-  propertyAuthors: ["truong51972"],
-  priorityField: "Priority",
-  blockedStatus: "Blocked",
-  inProgressStatus: "In Progress",
+  agentProfile: process.env.T3_DISPATCH_AGENT_PROFILE || "soren",
+  agentName: process.env.T3_DISPATCH_AGENT_NAME || "Soren the Coder",
 };
+const DEFAULT_POLICY = {
+  maxWip: 3, backlogStatus: "Backlog", readyStatus: "Ready",
+  inProgressStatus: "In Progress", reviewStatus: "In Review", blockedStatus: "Blocked",
+  priorityField: "Priority", routeIssueFeedback: true, routeHumanPrFeedback: true,
+  reminderMs: 6 * 60 * 60 * 1000,
+};
+const policy = reg => reg.policy ?? DEFAULT_POLICY;
 const DISPATCHER = "work-item-dispatcher";
 const PREFIX = "work-item-dispatch/v2/";
 const LEGACY_PREFIX = "work-item-dispatch/v1/";
@@ -158,8 +150,100 @@ function originRepository(remote) {
   if (!match) throw new Error("Expected GitHub origin without credentials");
   return match[1].replace(/\.git$/i, "");
 }
-async function discoverProject(config) {
-  const project = await realpath(typeof config === "string" ? config : config.path);
+// The local T3 registry is the only discovery source. Do not scan arbitrary folders.
+async function nativeProjects() {
+  const transport = deliveryTransport();
+  if (!transport) throw new Error("project-discovery-transport-required");
+  const projects = [];
+  let cursor = 0;
+  for (;;) {
+    const response = JSON.parse(await cmd("t3", ["acp-mcp-call", "t3_project_list",
+      JSON.stringify({cursor, limit: 100})], undefined, transport));
+    const page = response.structuredContent;
+    if (response.isError || !Array.isArray(page?.projects) ||
+        !("nextCursor" in page)) throw new Error("Invalid T3 project list");
+    projects.push(...page.projects);
+    if (page.nextCursor === null) return projects;
+    if (!Number.isSafeInteger(page.nextCursor) || page.nextCursor <= cursor)
+      throw new Error("Invalid T3 project cursor");
+    cursor = page.nextCursor;
+  }
+}
+function exactKeys(value, keys) {
+  if (!value || typeof value !== "object" || Array.isArray(value) ||
+      Object.keys(value).some(k => !keys.includes(k))) throw new Error("Invalid workflow configuration");
+  return value;
+}
+function resolveRepositoryConfig(value) {
+  const c = exactKeys(value, ["version", "enabled", "provider", "maxWip", "board", "events"]);
+  if (c.version !== 1 || typeof c.enabled !== "boolean" ||
+      (c.provider !== undefined && c.provider !== "github"))
+    throw new Error("Invalid workflow configuration");
+  const board = c.board === undefined ? {} : exactKeys(c.board, ["id", "statuses", "priorityField"]);
+  const statuses = board.statuses === undefined ? {} :
+    exactKeys(board.statuses, ["backlog", "ready", "inProgress", "inReview", "blocked"]);
+  const events = c.events === undefined ? {} :
+    exactKeys(c.events, ["issueFeedback", "prFeedback", "idleReminderHours"]);
+  const label = (v, fallback) => {
+    if (v === undefined) return fallback;
+    if (typeof v !== "string" || !v.trim() || v !== v.trim() || v.length > 128)
+      throw new Error("Invalid workflow configuration");
+    return v;
+  };
+  const boolean = (v, fallback) => {
+    if (v === undefined) return fallback;
+    if (typeof v !== "boolean") throw new Error("Invalid workflow configuration");
+    return v;
+  };
+  const bounded = (v, fallback, min, max) => {
+    if (v === undefined) return fallback;
+    if (!Number.isSafeInteger(v) || v < min || v > max) throw new Error("Invalid workflow configuration");
+    return v;
+  };
+  const p = {
+    maxWip: bounded(c.maxWip, DEFAULT_POLICY.maxWip, 1, 1000),
+    backlogStatus: label(statuses.backlog, DEFAULT_POLICY.backlogStatus),
+    readyStatus: label(statuses.ready, DEFAULT_POLICY.readyStatus),
+    inProgressStatus: label(statuses.inProgress, DEFAULT_POLICY.inProgressStatus),
+    reviewStatus: label(statuses.inReview, DEFAULT_POLICY.reviewStatus),
+    blockedStatus: label(statuses.blocked, DEFAULT_POLICY.blockedStatus),
+    priorityField: label(board.priorityField, DEFAULT_POLICY.priorityField),
+    routeIssueFeedback: boolean(events.issueFeedback, true),
+    routeHumanPrFeedback: boolean(events.prFeedback, true),
+    reminderMs: bounded(events.idleReminderHours, 6, 0, 720) * 60 * 60 * 1000,
+  };
+  if (new Set([p.backlogStatus,p.readyStatus,p.inProgressStatus,p.reviewStatus,p.blockedStatus].map(norm)).size !== 5)
+    throw new Error("Duplicate workflow status");
+  return { enabled: c.enabled, boardId: label(board.id, undefined), policy: p };
+}
+async function repositoryConfig(project) {
+  const path = project + "/t3-workflow.json";
+  try {
+    const stat = await lstat(path);
+    if (!stat.isFile() || stat.size > 65536) throw new Error("Invalid workflow configuration file");
+    return resolveRepositoryConfig(JSON.parse(await readFile(path, "utf8")));
+  } catch (error) {
+    if (error?.code === "ENOENT") return null;
+    throw error;
+  }
+}
+// Trust is host-owned. Default to the authenticated native gh human, not the repository author.
+async function hostTrust() {
+  const actor = await gh(["api", "user"]);
+  if (actor?.type !== "User" || !Number.isSafeInteger(actor.id) || actor.id <= 0 ||
+      typeof actor.login !== "string" || !/^[a-zA-Z0-9-]+$/.test(actor.login))
+    throw new Error("Expected authenticated GitHub human");
+  const ids = process.env.T3_DISPATCH_COMMENT_AUTHOR_IDS;
+  const authors = process.env.T3_DISPATCH_PROPERTY_AUTHORS;
+  const commentAuthorIds = ids === undefined ? [actor.id] : ids.split(",").map(v => Number(v.trim()));
+  const propertyAuthors = authors === undefined ? [actor.login] : authors.split(",").map(v => v.trim());
+  if (!commentAuthorIds.every(id => Number.isSafeInteger(id) && id > 0) ||
+      !propertyAuthors.every(login => /^[a-zA-Z0-9-]+$/.test(login)))
+    throw new Error("Invalid host trust configuration");
+  return {commentAuthorIds, propertyAuthors};
+}
+async function discoverProject(project, config, trust) {
+  const p = config.policy;
   if (await realpath(await cmd("git", ["rev-parse", "--show-toplevel"], project)) !== project)
     throw new Error("Configure the repository root");
   const common = await cmd("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], project);
@@ -183,24 +267,47 @@ async function discoverProject(config) {
         }
       }
     }`, { owner, name, ...(after ? { after } : {}) })).repository?.projectsV2);
-  const selector = typeof config === "string" ? undefined : config.boardId;
+  const selector = config.boardId;
   const matches = boards.filter(b => !b?.closed && (!selector || b.id === selector) &&
-    b.field?.options?.some(o => norm(o.name) === norm(CONFIG.readyStatus)));
+    b.field?.options?.some(o => norm(o.name) === norm(p.readyStatus)));
   if (matches.length !== 1) throw new Error("Expected exactly one linked project with Ready; configure boardId");
   const field = matches[0].field;
   const option = name => field.options.find(o => norm(o.name) === norm(name))?.id;
-  const inProgressId = option(CONFIG.inProgressStatus);
-  if (!field.id || !inProgressId || !option(CONFIG.blockedStatus))
-    throw new Error("Expected Ready, Blocked and In Progress status options");
-  return { project, repo, baseBranch, boardId: matches[0].id, statusFieldId: field.id, inProgressId };
+  const inProgressId = option(p.inProgressStatus);
+  if (!field.id || ![p.backlogStatus,p.readyStatus,p.inProgressStatus,p.reviewStatus,p.blockedStatus].every(option))
+    throw new Error("Missing configured board status options");
+  return { project, repo, baseBranch, boardId: matches[0].id, statusFieldId: field.id, inProgressId, policy: p, trust };
 }
 async function registry() {
-  const result = await Promise.all(CONFIG.projects.map(async config => {
-    try { return { registration: await discoverProject(config) }; }
-    catch { return { error: "Project discovery failed; verify root, GitHub access and linked board" }; }
-  }));
+  let projects;
+  try { projects = await nativeProjects(); }
+  catch (error) {
+    return [{error: error.message === "project-discovery-transport-required"
+      ? error.message : "T3 project discovery failed"}];
+  }
+  const configs = [], result = [];
+  for (const native of projects) {
+    if (native?.archivedAt != null || native?.deletedAt != null) continue;
+    try {
+      if (typeof native?.workspaceRoot !== "string" || !native.workspaceRoot)
+        throw new Error("Invalid T3 project root");
+      const project = await realpath(native.workspaceRoot);
+      const config = await repositoryConfig(project);
+      if (config?.enabled) configs.push({project, config});
+    } catch {
+      result.push({error: "Invalid or unreadable T3 project configuration", projectId: native?.id});
+    }
+  }
+  if (!configs.length) return result;
+  let trust;
+  try { trust = await hostTrust(); }
+  catch { return [...result, {error: "Host GitHub trust discovery failed"}]; }
+  for (const {project,config} of configs) {
+    try { result.push({registration: await discoverProject(project,config,trust)}); }
+    catch { result.push({error: "Project discovery failed; verify root, GitHub access and linked board"}); }
+  }
   return result.map(e => e.registration && result.filter(x => norm(x.registration?.repo) === norm(e.registration.repo)).length > 1
-    ? { error: "Duplicate repository registration" } : e);
+    ? { error: "Duplicate repository registration", repository: e.registration.repo } : e);
 }
 const itemFields = `id isArchived fieldValueByName(name: "Status") {
   ... on ProjectV2ItemFieldSingleSelectValue { name }
@@ -215,11 +322,11 @@ function managedItem(reg, item) {
 }
 function planningItem(reg, item) {
   return managedItem(reg, item) &&
-    [CONFIG.backlogStatus, CONFIG.readyStatus, CONFIG.blockedStatus].map(norm).includes(norm(item.fieldValueByName?.name));
+    [policy(reg).backlogStatus, policy(reg).readyStatus, policy(reg).blockedStatus].map(norm).includes(norm(item.fieldValueByName?.name));
 }
 function candidate(reg, item) {
   return planningItem(reg, item) &&
-    norm(item.fieldValueByName?.name) !== norm(CONFIG.backlogStatus) &&
+    norm(item.fieldValueByName?.name) !== norm(policy(reg).backlogStatus) &&
     item.content.subIssues?.totalCount === 0;
 }
 async function projectItems(reg) {
@@ -344,8 +451,8 @@ function remainingBody(parsed, verified, original) {
   if (!pending.length) return before.join(separator);
   return [...before, "### Backlog Properties", "", ...pending, ""].join(separator);
 }
-function trustedPropertySource(issue) {
-  const allowed = CONFIG.propertyAuthors.map(norm);
+function trustedPropertySource(reg, issue) {
+  const allowed = reg.trust.propertyAuthors.map(norm);
   return allowed.includes(norm(issue.author?.login)) &&
     (!issue.lastEditedAt || allowed.includes(norm(issue.editor?.login)));
 }
@@ -413,11 +520,11 @@ async function syncType(reg, issueId, value, metadata) {
     () => propertyIssue(issueId), actual => actual.issueType?.id === matches[0].id, "Type not verified");
 }
 async function syncPriority(reg, itemId, value, metadata) {
-  const field = (await (metadata.priority ??= graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2 { field(name: $name) { ... on ProjectV2SingleSelectField { id options { id name } } } } } }", { id: reg.boardId, name: CONFIG.priorityField }))).node?.field;
+  const field = (await (metadata.priority ??= graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2 { field(name: $name) { ... on ProjectV2SingleSelectField { id options { id name } } } } } }", { id: reg.boardId, name: policy(reg).priorityField }))).node?.field;
   const matches = field?.options?.filter(o => norm(o.name) === norm(value)) ?? [];
   if (!field?.id || matches.length !== 1) throw new Error("Unknown or ambiguous Project Priority");
   const read = async () => {
-    const node = (await graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2Item { id fieldValueByName(name: $name) { ... on ProjectV2ItemFieldSingleSelectValue { optionId name } } } } }", { id: itemId, name: CONFIG.priorityField })).node;
+    const node = (await graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2Item { id fieldValueByName(name: $name) { ... on ProjectV2ItemFieldSingleSelectValue { optionId name } } } } }", { id: itemId, name: policy(reg).priorityField })).node;
     if (node?.id !== itemId) throw new Error("Missing Priority item");
     return node.fieldValueByName;
   };
@@ -433,7 +540,7 @@ async function applyRelationship(reg, item, key, other, boardItems) {
   // Re-read its status rather than relying on the tick's discovery snapshot.
   if (["Blocking", "Sub-issues", "Parent issue"].includes(key)) {
     const target = boardItems.find(i => i.content?.id === other);
-    if (target && [norm(CONFIG.inProgressStatus), "in review"].includes(norm((await readItem(reg, target.id)).fieldValueByName?.name)))
+    if (target && [norm(policy(reg).inProgressStatus), norm(policy(reg).reviewStatus)].includes(norm((await readItem(reg, target.id)).fieldValueByName?.name)))
       throw new Error("Relationship target is active");
   }
   if (key === "Blocked by") await addDependency(id, other);
@@ -460,7 +567,7 @@ async function syncBacklogProperties(reg) {
   // Preflight independent reads with a bounded pool and resolve each reference once per tick.
   const checkSource = async item => {
     const current = await readItem(reg, item.id);
-    if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(current.content))
+    if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(reg,current.content))
       throw new Error("Property source changed");
     return current;
   };
@@ -523,7 +630,7 @@ async function syncBacklogProperties(reg) {
     if (verified.size) {
       // GitHub has no body CAS. Re-read immediately; do not overwrite changed input.
       const latest = await propertyIssue(item.content.id);
-      if (latest.state !== "OPEN" || latest.body !== item.content.body || !trustedPropertySource(latest)) {
+      if (latest.state !== "OPEN" || latest.body !== item.content.body || !trustedPropertySource(reg,latest)) {
         result.error = "Body changed; verified native changes retained, metadata not removed"; continue;
       }
       const body = remainingBody(parsed, verified, latest.body);
@@ -553,7 +660,7 @@ function pendingProperties(reg, items) {
 
 function eligibility(reg, item, deps) {
   if (!candidate(reg, item)) return false;
-  return (norm(item.fieldValueByName.name) !== norm(CONFIG.blockedStatus) || deps.length > 0) &&
+  return (norm(item.fieldValueByName.name) !== norm(policy(reg).blockedStatus) || deps.length > 0) &&
     deps.every(d => d.state === "CLOSED" && d.stateReason === "COMPLETED");
 }
 const fingerprint = deps => JSON.stringify(deps.map(d => d.id).sort());
@@ -583,12 +690,12 @@ async function setInProgress(reg, itemId) {
     throw new Error("Status transition not acknowledged");
   const actual = await readItem(reg, itemId);
   if (actual.isArchived || actual.content?.state !== "OPEN" ||
-      norm(actual.fieldValueByName?.name) !== norm(CONFIG.inProgressStatus))
+      norm(actual.fieldValueByName?.name) !== norm(policy(reg).inProgressStatus))
     throw new Error("In Progress transition not verified");
 }
 // The GitHub board owns lifecycle; this store owns only thread identity and
 // delivery cursors. All external calls and store access run inside durable steps.
-const isWip = status => [CONFIG.inProgressStatus, CONFIG.reviewStatus].map(norm).includes(norm(status));
+const isWip = (reg, status) => [policy(reg).inProgressStatus, policy(reg).reviewStatus].map(norm).includes(norm(status));
 const statusOf = item => item?.fieldValueByName?.name;
 const validId = n => Number.isSafeInteger(n) && n > 0;
 const validThreadId = id => typeof id === "string" && id.length > 0 && id.length <= 256;
@@ -645,11 +752,11 @@ async function paginatedComments(path) {
   return comments.sort((a,b) => a.id - b.id);
 }
 const issueComments = (reg,n) => paginatedComments("repos/" + reg.repo + "/issues/" + n + "/comments");
-const trustedHuman = c => c.user?.type === "User" && CONFIG.commentAuthorIds.includes(c.user.id);
+const trustedHuman = (reg,c) => c.user?.type === "User" && reg.trust.commentAuthorIds.includes(c.user.id);
 const lastComment = comments => comments.at(-1)?.id ?? 0;
-function commentBatch(comments, cursor) {
+function commentBatch(reg, comments, cursor) {
   const fresh = comments.filter(c => c.id > cursor);
-  const trusted = fresh.filter(trustedHuman).slice(0,20);
+  const trusted = fresh.filter(c => trustedHuman(reg,c)).slice(0,20);
   // If a batch is full, do not advance beyond the last included comment.
   return { trusted, cursor: trusted.length === 20 ? trusted.at(-1).id : Math.max(cursor, lastComment(fresh)) };
 }
@@ -657,7 +764,7 @@ function commentBatch(comments, cursor) {
 // PR feedback in owner-viewer mode, because 0.1.15 filters its own viewer.
 // Track each submitted review/inline/general remark independently.
 async function prFeedback(reg,t,state) {
-  if(!CONFIG.routeHumanPrFeedback) return [];
+  if(!policy(reg).routeHumanPrFeedback) return [];
   const linked=[...(t.pullRequests??[]),...(t.linkedPullRequest?[t.linkedPullRequest]:[])];
   const numbers=[...new Set(linked.filter(p=>norm(p.repository)===norm(reg.repo)&&validNumber(p.number)&&
     norm(p.url)===norm("https://github.com/"+reg.repo+"/pull/"+p.number)).map(p=>p.number))];
@@ -672,7 +779,7 @@ async function prFeedback(reg,t,state) {
     const rows=await mapReads(streams,async stream=>({stream,comments:await paginatedComments(stream.path)}));
     for(const {stream,comments} of rows) for(const c of comments) {
       const time=Date.parse(c[stream.time]), key=n+"/"+stream.kind+"/"+c.id;
-      if(!trustedHuman(c)||!Number.isFinite(time)||time<Math.floor(state.launchedAt/1000)*1000||seen.has(key)||
+      if(!trustedHuman(reg,c)||!Number.isFinite(time)||time<Math.floor(state.launchedAt/1000)*1000||seen.has(key)||
          (stream.time==="submitted_at"&&c.state==="PENDING")) continue;
       const anchor=stream.kind==="discussion_r"?"discussion_r"+c.id:stream.kind+"-"+c.id;
       events.push({key,url:url+"#"+anchor,time});
@@ -684,7 +791,8 @@ async function prFeedback(reg,t,state) {
 function briefFor(reg, n) {
   return [
     "You are " + CONFIG.agentName + " (`" + CONFIG.agentProfile + "`). Consult the `github-agent-identity` skill before performing GitHub operations.",
-    "The dispatcher has claimed this work item and verified In Progress.",
+    "The dispatcher has claimed this work item and verified " + policy(reg).inProgressStatus + ".",
+    "Project status mapping (backlog, ready, in progress, in review, blocked): " + [policy(reg).backlogStatus,policy(reg).readyStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus,policy(reg).blockedStatus].join(", ") + ".",
     "Work item: " + issueUrl(reg.repo,n),
     "Follow repository instructions and the agentic-sdlc skill. Verify ownership, dependencies, acceptance criteria and any existing PR before editing. Read the issue discussion; reuse the intended PR and branch.",
     "Use the github-agent-identity skill and configured GHA profile " + CONFIG.agentProfile + " for Git commits, pushes, PRs, issue/review comments and other repository writes. Verify the profile and stop/report if unavailable; never fall back to personal repository-write credentials or use native host write tools that bypass GHA. Native PR watching and read operations are allowed. Use native gh project or gh api with the existing authorized user authentication for Projects v2 operations only, including Status, Priority and other project fields. Verify the actual board status after each transition. Never use native gh for repository writes (including mixed API mutations). If Project access is missing, report the actual status and failed transition. Do not obtain or expose credentials.",
@@ -716,7 +824,7 @@ async function preflight(reg, item) {
   }
   if (!candidate(reg,current) || current.content.number !== item.issueNumber ||
       norm(statusOf(current)) !== norm(item.status) || propertySection(current.content.body))
-    return skipPrefix + (isWip(statusOf(current)) ? "Work item changed (WIP)" : "Work item changed");
+    return skipPrefix + (isWip(reg,statusOf(current)) ? "Work item changed (WIP)" : "Work item changed");
   const deps = await dependencies(current.content.id);
   if (!eligibility(reg,current,deps) || fingerprint(deps) !== item.fingerprint)
     return skipPrefix + "Dependencies changed";
@@ -741,7 +849,7 @@ function launch(reg,item,tickId) {
       }
     }
     const oldGuard = get(yield* legacyGuard(reg.repo,n).get);
-    if (norm(item.status) === norm(CONFIG.blockedStatus) && oldGuard?.fingerprint === item.fingerprint)
+    if (norm(item.status) === norm(policy(reg).blockedStatus) && oldGuard?.fingerprint === item.fingerprint)
       return "unchanged-blockers";
     const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
     if (initial) return initial;
@@ -870,17 +978,19 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     item = yield* io(() => readItem(reg,state.itemId), "Read tracked board item");
     if (!managedItem(reg,item) || item.content.number !== state.issueNumber) return "inactive";
     const status = statusOf(item);
-    if (![CONFIG.readyStatus,CONFIG.blockedStatus,CONFIG.inProgressStatus,CONFIG.reviewStatus].map(norm).includes(norm(status))) return "inactive";
+    if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";
     const t = (yield* io(() => readThread(reg,state.threadId), "Read tracked thread")).thread;
     if (!canSend(t)) return "waiting";
     const now = yield* io(async () => Date.now());
     if (eligible && allowResume && norm(status) === norm(eligible.status) &&
-        (norm(status) !== norm(CONFIG.blockedStatus) || state.fingerprint !== eligible.fingerprint)) {
+        (norm(status) !== norm(policy(reg).blockedStatus) || state.fingerprint !== eligible.fingerprint)) {
       return yield* deliver(reg,state,{kind:"resumed",key:"resume-" + tickId,
         patch:{fingerprint:eligible.fingerprint,lastReminderAt:now},
         message:"Work item was explicitly made Ready or its verified native blockers are resolved. Resume this same work item; re-read the issue, dependencies and existing PR before proceeding."},eligible);
     }
-    const batch = yield* io(async () => commentBatch(await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback");
+    const batch = policy(reg).routeIssueFeedback
+      ? yield* io(async () => commentBatch(reg,await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback")
+      : {trusted: [], cursor: state.cursor};
     if (batch.trusted.length) {
       const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
       return yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
@@ -900,8 +1010,8 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
           "\nReview the current PR and respond only to unresolved feedback. Native watcher events may overlap; never duplicate work or respond to your own bot comments. This is not merge/deploy authorization."});
     }
     const updated = Date.parse(t.updatedAt);
-    if (norm(status) === norm(CONFIG.inProgressStatus) && canRemind(t) && Number.isFinite(updated) &&
-        now - Math.max(updated,state.lastReminderAt) >= CONFIG.reminderMs) {
+    if (policy(reg).reminderMs > 0 && norm(status) === norm(policy(reg).inProgressStatus) && canRemind(t) && Number.isFinite(updated) &&
+        now - Math.max(updated,state.lastReminderAt) >= policy(reg).reminderMs) {
       return yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
         message:"Idle work-item check-in. Reconcile the latest issue/PR/CI and report the next action. Do not repeat work, interrupt valid waits, or bypass approval. If a PR exists, ensure its native watcher is configured."});
     }
@@ -926,7 +1036,7 @@ workflow(DISPATCHER, {
   const out = [], boards = [];
   let capacity = CONFIG.concurrency;
   for (const e of registered) {
-    if (e.error) { out.push({error:e.error}); capacity=0; continue; }
+    if (e.error) { out.push(e); capacity=0; continue; }
     const reg=e.registration;
     const synced=yield* step.try("sync-backlog-properties-"+reg.repo,{returns:Json},io(()=>syncBacklogProperties(reg), "Sync backlog metadata"));
     const syncOk=synced.outcome==="done" && !synced.value.some(x=>x.error);
@@ -938,13 +1048,18 @@ workflow(DISPATCHER, {
     const tracked=yield* step("tracked-"+reg.repo,{returns:Json},store.entries(repoPrefix(reg.repo),Json));
     // Count existing board WIP even if manually created. Uncertain launches
     // consume capacity unless already counted as an active board item.
-    capacity-=items.filter(i=>managedItem(reg,i)&&isWip(statusOf(i))).length;
-    capacity-=tracked.filter(({value:s})=>s.phase==="launch-pending" &&
-      !items.some(i=>managedItem(reg,i)&&i.id===s.itemId&&isWip(statusOf(i)))).length;
-    boards.push({reg,items,tracked,syncOk,reconciled:synced.outcome==="done"&&synced.value.some(x=>x.synced?.length)});
+    const used=items.filter(i=>managedItem(reg,i)&&isWip(reg,statusOf(i))).length +
+      tracked.filter(({value:s})=>s.phase==="launch-pending" &&
+        !items.some(i=>managedItem(reg,i)&&i.id===s.itemId&&isWip(reg,statusOf(i)))).length;
+    capacity-=used;
+    boards.push({reg,items,tracked,syncOk,remaining:policy(reg).maxWip-used,
+      reconciled:synced.outcome==="done"&&synced.value.some(x=>x.synced?.length)});
   }
   if(oldBusy) capacity=0;
-  for(const {reg,items,tracked,syncOk,reconciled} of boards) {
+  for(const {reg,items,tracked,syncOk,reconciled,remaining} of boards) {
+    let repoCapacity=remaining;
+    const consume = (n=1) => { capacity-=n; repoCapacity-=n; };
+    const canDispatch = () => capacity>0 && repoCapacity>0;
     let eligible=[];
     if(syncOk&&!oldBusy) {
       const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
@@ -954,15 +1069,15 @@ workflow(DISPATCHER, {
     for(const {value:s} of tracked) {
       const item=items.find(i=>i.id===s.itemId), ready=eligible.find(i=>i.issueNumber===s.issueNumber);
       const result=yield* step.try("route-"+reg.repo+"-"+s.issueNumber,{returns:Str},
-        reconcile(reg,s,item,ready,capacity>0,run.id));
+        reconcile(reg,s,item,ready,canDispatch(),run.id));
       if(result.outcome!=="done") {
         // A resume may have changed status even without a send acknowledgement.
-        if(ready&&capacity>0) capacity--;
+        if(ready&&canDispatch()) consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"Thread coordination failed; inspect persistent mapping"});
       } else if(isPreflightSkip(result.value)) {
-        capacity-=recordPreflightSkip(out,reg,s.issueNumber,result.value);
+        consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
       } else if(result.value==="resumed") {
-        capacity--; out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
+        consume(); out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
       } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered"].includes(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:result.value});
       else if(result.value.endsWith("recovery-required") || result.value === "delivery-transport-required")
@@ -970,15 +1085,15 @@ workflow(DISPATCHER, {
     }
     const existing=new Set(tracked.map(({value:s})=>s.issueNumber));
     for(const item of eligible) {
-      if(capacity<=0) break;
+      if(!canDispatch()) break;
       if(existing.has(item.issueNumber)) continue;
       const result=yield* step.try("dispatch-"+reg.repo+"-"+item.issueNumber,{returns:Str},launch(reg,item,run.id));
       if(result.outcome!=="done") {
-        capacity--; out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Dispatch failed; inspect reservation and actual status"});
+        consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Dispatch failed; inspect reservation and actual status"});
       } else if(isPreflightSkip(result.value)) {
-        capacity-=recordPreflightSkip(out,reg,item.issueNumber,result.value);
+        consume(recordPreflightSkip(out,reg,item.issueNumber,result.value));
       } else if(result.value==="started") {
-        capacity--; out.push({repository:reg.repo,issueNumber:item.issueNumber,from:item.status,event:"started"});
+        consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,from:item.status,event:"started"});
       } else if(result.value.startsWith("legacy-") || result.value.endsWith("recovery-required"))
         out.push({repository:reg.repo,issueNumber:item.issueNumber,error:result.value});
     }
