@@ -24,7 +24,11 @@ contract from the applicable platform mapping or project policy. Record only
 pending properties, preserve verified native data, and report pending imports.
 If no supported fallback exists, report the missing capability and required
 owner action. Never invent a format or assume an importer exists.
-Resolve required metadata conflicts and import failures before implementation.
+Resolve metadata conflicts that affect authorization, work scope, ownership,
+actual prerequisites or explicit project gates before implementation. Other
+tracking-only import failures are reported separately and do not independently
+prevent directly authorized execution. Autonomous dispatch still follows the
+coordinator's eligibility and import rules.
 
 ## Verification and readiness
 
