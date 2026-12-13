@@ -153,50 +153,7 @@ registered Project in Backlog, Ready or Blocked even when capacity is zero.
 
 ### Exact issue-body contract
 
-```markdown
-## Objective
-
-Describe the outcome.
-
-## Scope
-
-Describe boundaries and exclusions.
-
-## Expected
-
-Describe implementation results.
-
-## Acceptance criteria
-
-- [ ] Verifiable requirement.
-
-### Backlog Properties
-
-- Type: Task
-- Priority: P1
-- Blocked by: #224, #227
-- Blocking: #229
-- Parent issue: #220
-- Sub-issues: #231, #232
-```
-
-All fields are optional; omit empty fields/section. Append exactly one final
-`### Backlog Properties` block containing only flat key-value bullets, with no
-subheadings or prose. Use exact field keys and same-repository `#123` references
-to real issues; no PR numbers, URLs, internal database IDs or cross-repo writes
-are supported. The examples are illustrative, not actual dependencies to apply.
-
-| Property | Native GitHub mapping |
-| --- | --- |
-| Type | Enabled repository Issue Type; dynamically discovered |
-| Priority | Named Project single-select field and existing option; dynamically discovered |
-| Blocked by | Current issue depends on referenced issues |
-| Blocking | Referenced issues depend on current issue |
-| Parent issue | Current issue is a sub-issue of one referenced issue |
-| Sub-issues | Referenced issues become children of current issue |
-
-See [GitHub issue GraphQL API](https://docs.github.com/en/graphql/reference/issues)
-and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-projects/automating-your-project/using-the-api-to-manage-projects).
+The installable skill owns the author-facing [GitHub metadata import contract](../../skills/agentic-sdlc/adapters/github-backlog-import.md), including exact syntax and native property mapping. The dispatcher implements that contract; runtime-specific trust, sync and recovery rules are below.
 
 ### Sync and recovery rules
 
@@ -208,7 +165,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   conflicting scalar values or parent assignments are not overwritten. Do not
   create missing types, Priority fields or options automatically. Priority
   currently targets a Project single-select, not an organization Issue Field.
-- Validate exact syntax and reference existence; check dependency and parent
+- Reject legacy headings and nested subsections. Validate exact syntax and reference existence; check dependency and parent
   cycles before adding links. No reparenting. Coordinating parent issues with
   sub-issues are not autonomous dispatch candidates.
 - Independent source/reference and eligibility reads run in batches of at most
