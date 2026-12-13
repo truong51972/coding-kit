@@ -40,7 +40,7 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 
 | Skill | Use it for |
 | --- | --- |
-| [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Agentic software development lifecycle: backlog, Kanban, task ownership, PR review, acceptance evidence, release, and feedback. |
+| [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Flow-based software delivery: tracked work items, implementation/continuation, backlog, Kanban, PR/MR review, blockers and verified delivery; no imposed Scrum, sprints or estimates. |
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
 | [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Opt-in GitHub App identity profiles and repository-scoped Git/GH authentication through standalone GHA. |
 | [`mechanical-enforcement`](skills/mechanical-enforcement/SKILL.md) | Turn engineering invariants into deterministic guardrails and design lightweight, minute-aware CI checks. |
@@ -136,5 +136,15 @@ python3 -m unittest discover -s skills/context-management/tests -v
 # Run GHA offline regression tests
 python3 -m unittest discover -s skills/github-agent-identity/tests -v
 ```
+
+Validate Agentic SDLC locally with its development-only dependency (use a virtual environment):
+
+```sh
+python3 -m pip install -r skills/agentic-sdlc/evals/requirements.txt
+python3 skills/agentic-sdlc/evals/lint_skill.py
+python3 -m unittest discover -s skills/agentic-sdlc/evals -p 'test_*.py' -v
+```
+
+The hosted skill gate runs static lint only; validator fixture tests are local development checks. Neither executes agent behavior.
 
 For prompt authoring, see [`system-prompt-builder`](skills/system-prompt-builder/README.md) and its [linter](skills/system-prompt-builder/scripts/README.md). For skill validation, inspect each `SKILL.md` frontmatter and follow the relevant skill-specific tests. Keep the package's portable install flow in the upstream `skills` CLI rather than adding another installer here.

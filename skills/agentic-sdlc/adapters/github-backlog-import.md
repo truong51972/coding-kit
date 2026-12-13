@@ -30,13 +30,9 @@ Status, assignees, labels, milestones, iteration, size and estimate are not
 part of this import contract; manage them through native tools as applicable.
 Do not use the section to authorize dispatch or other lifecycle transitions.
 
-The coordinator imports trusted pending metadata on open registered Project
-items in Backlog, Ready or Blocked, before dispatch. It verifies native writes
-and consumes verified entries or individual relationship targets, keeping failures
-pending. Legacy headings and nested subsections are not accepted. Native properties
-remain authoritative; never recreate already-consumed metadata. The coordinator
-requires successful import before autonomous dispatch. For directly authorized
-execution, unresolved metadata that affects execution prerequisites must be
-resolved; a tracking-only import failure is reported separately. If the issue is not yet on
-the registered board, arrange for it to be added through native automation or
-an authorized user. Keep new items in Backlog until approved.
+Legacy headings and nested subsections are not accepted. Pending metadata is
+not proof of native writes; verify native fields and never recreate consumed
+entries. Follow the shared [backlog](../references/backlog.md) and
+[implementation](../references/implementation.md) rules for readiness and
+execution prerequisites. If board membership is needed, arrange it via native
+automation or an authorized user.

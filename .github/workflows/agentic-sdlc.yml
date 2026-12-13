@@ -1,6 +1,7 @@
 name: Agentic SDLC structure
 
 on:
+  workflow_dispatch:
   pull_request:
     paths:
       - 'skills/agentic-sdlc/**'
@@ -19,4 +20,10 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - run: python3 skills/agentic-sdlc/evals/lint_skill.py
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Install validation dependency
+        run: python -m pip install --disable-pip-version-check -r skills/agentic-sdlc/evals/requirements.txt
+      - name: Validate structure and platform boundaries
+        run: python skills/agentic-sdlc/evals/lint_skill.py

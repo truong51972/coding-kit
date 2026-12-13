@@ -165,7 +165,7 @@ The installable skill owns the author-facing [GitHub metadata import contract](.
   conflicting scalar values or parent assignments are not overwritten. Do not
   create missing types, Priority fields or options automatically. Priority
   currently targets a Project single-select, not an organization Issue Field.
-- Validate exact syntax and reference existence; check dependency and parent
+- Reject legacy headings and nested subsections. Validate exact syntax and reference existence; check dependency and parent
   cycles before adding links. No reparenting. Coordinating parent issues with
   sub-issues are not autonomous dispatch candidates.
 - Independent source/reference and eligibility reads run in batches of at most

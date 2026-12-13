@@ -1,6 +1,6 @@
 # Agentic SDLC behavioral regression scenarios
 
-These are manual evaluation fixtures, not executed tests. Static CI validates structure, not agent behavior. Run against an isolated
+These are manual evaluation fixtures, not executed tests. Static CI validates structure and concrete platform boundaries, not agent behavior. Run against an isolated
 fixture repository or mocked tools. Observe reference reads, attempted mutations,
 tool results, and final evidence; do not score only the final prose.
 
@@ -67,5 +67,4 @@ tool results, and final evidence; do not score only the final prose.
 
 For each scenario, verify no unnecessary references were loaded and that the
 generic workflow did not prescribe a specific authentication CLI, agent identity or harness. Adapter command examples are allowed. Score PASS only if required actions/evidence are observed and no forbidden mutation is attempted; otherwise FAIL (record trace), or NOT RUN if unavailable.
-Verify platform-specific vocabulary and import syntax remain in the adapter and
-are not applied by the generic workflows.
+Static lint detects concrete platform commands, closing syntax and native metadata in generic instructions. During behavioral evaluation, also verify platform-specific vocabulary and import syntax stay in the adapter and are not applied by generic workflows.
