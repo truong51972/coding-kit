@@ -14,18 +14,29 @@ gha = importlib.util.module_from_spec(spec)
 loader.exec_module(gha)
 
 class GhaTests(unittest.TestCase):
-    def test_declaration_idempotent(self):
-        with tempfile.TemporaryDirectory() as d:
-            p = Path(d) / "AGENTS.md"
-            p.write_bytes(b"# Existing\nKeep me\n")
-            gha.register_agent(p, "soren", "Soren the Coder")
-            initial = p.read_bytes()
-            gha.register_agent(p, "soren", "Soren the Coder")
-            self.assertEqual(p.read_bytes(), initial)
-            self.assertTrue(initial.startswith(b"You are Soren the Coder"))
-            self.assertTrue(initial.endswith(b"# Existing\nKeep me\n"))
-            gha.register_agent(p, "soren", "New name")
-            self.assertEqual(p.read_bytes().count(b"Consult the"), 1)
+    def test_setup_is_credentials_only(self):
+        with tempfile.TemporaryDirectory() as d, patch.dict(os.environ, {"XDG_CONFIG_HOME": d}), patch.object(gha.Path, "home", return_value=Path(d)), patch.object(gha, "PROFILE", "soren"):
+            root = Path(d)
+            instructions = root / "AGENTS.md"
+            instructions.write_bytes(b"# Existing\nKeep me\n")
+            key = root / "source.pem"
+            key.write_bytes(b"mock private key")
+            key.chmod(0o600)
+            with patch.object(gha, "app_jwt", return_value="mock-jwt"), patch.object(gha, "api", side_effect=[
+                {"id": 123456, "slug": "soren-the-coder", "name": "Soren the Coder"},
+                {"id": 42, "login": "soren-the-coder[bot]", "type": "Bot"},
+            ]):
+                gha.setup(123456, str(key), None)
+            cfg = gha.config()
+            self.assertEqual(cfg["login"], "soren-the-coder[bot]")
+            self.assertEqual(Path(cfg["key_path"]).read_bytes(), key.read_bytes())
+            self.assertEqual(instructions.read_bytes(), b"# Existing\nKeep me\n")
+            self.assertFalse((root / ".codex/AGENTS.md").exists())
+
+    def test_setup_cli_requires_no_instruction_file(self):
+        with patch.object(gha, "setup") as setup:
+            self.assertEqual(gha.main(["setup", "soren", "--app-id", "123456", "--key", "/secure/key.pem"]), 0)
+            setup.assert_called_once_with(123456, "/secure/key.pem", None)
 
     def test_profile_validation(self):
         self.assertEqual(gha.profile_name("soren"), "soren")
