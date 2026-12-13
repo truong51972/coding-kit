@@ -1,4 +1,4 @@
-# Stateful native work-item dispatcher · V2
+# Stateful native work-item dispatcher · V3
 
 T3 Code [v0.1.16 workflow SDK](https://github.com/pingdotgg/t3code/blob/v0.1.16/skills/t3-workflows/SKILL.md) and [thread CLI](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/cli/thread.ts). GitHub owns work-item status, T3 owns execution, and this workflow owns dispatch and event routing.
 
@@ -28,7 +28,7 @@ flowchart TD
 One short-lived dispatcher, no worker agent workflow, no structured result schema,
 no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
 subagents, worktree setup, permissions and native watcher behavior remain native.
-Start omits `--wait`; event delivery uses native MCP `t3_thread_send` with `mode: auto` (start an idle/completed thread, steer an active turn, or queue when T3 chooses), never the v0.1.16 CLI `thread send` (which can answer pending agent questions). A native PR watcher does not prevent feedback delivery; the watcher remains responsible for CI/conflicts/merge. If a question appears after the last read and T3 explicitly confirms nothing was sent, fall back to native `queue`; never answer the question or retry an ambiguous send.
+Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start idle threads, queue active turns, never explicitly steer. Messages use a single XML envelope (`<workflow-message source="work-item-dispatcher" event-id="..." event-type="...">...</workflow-message>`) with escaped content. A native PR watcher stays responsible for CI/conflicts/merge. Check for pending input before reservation and immediately before send. T3 v0.1.16 can still answer a question that appears in the final race window; an `answered` acknowledgement is treated as a recovery-required failure, not a successful event, and is never retried blindly. XML is provenance guidance, not authentication or a guard against this race.
 
 | Event | Owner / behavior |
 | --- | --- |
@@ -101,7 +101,7 @@ failures keep the recovery reservation. The journal identifies the failed
 operation and allowlisted/sanitized reason, never raw stderr or credentials.
 Send reserves a marker before the CLI call; a lost acknowledgement is recovered
 only if the corresponding user-message marker is visible in the latest 50
-messages. An invisible queued or steered delivery is ambiguous and is not resent. Accept native `started`, `steered` and `queued` acknowledgements before advancing the event cursor; a steer accepted but not yet read is still a successful native delivery.
+messages. An invisible queued delivery is ambiguous and is not resent. Accept native `started` and `queued` acknowledgements only. Recovery recognizes both the V3 XML envelope and the legacy V2 event prefix.
 Replay rereads the authoritative mapping and board item before routing.
 These operations are not an atomic transaction with GitHub/T3; they fail
 closed, preferring manual reconciliation to duplicate execution.
@@ -209,7 +209,14 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
 ## Setup and operation
 
-- Add the primary checkout to T3. Each tick calls the native paginated `t3_project_list` MCP tool, skips archived/deleted projects, and reads only `t3-workflow.json` at each registered root. No extra registry, folder scans, or direct database access.
+- Add the primary checkout to T3, then register it with the dispatcher. The host-local `work-item-dispatcher-registered-projects.json` lives beside the deployed workflow (normally `~/.t3/workflows/`). Each tick reads the explicit absolute-path allowlist, validates the native project via CLI, and reads `t3-workflow.json` only at registered roots. No folder scans, database access or direct MCP calls. The registry is independent of T3 add/remove/archive; update it explicitly when projects change.
+
+  ```bash
+  t3 workflow start work-item-dispatcher --input '{"addProject":"/path/to/project"}' --key "$(date +%s%N)"
+  t3 workflow start work-item-dispatcher --input '{"removeProject":"/path/to/project"}' --key "$(date +%s%N)"
+  ```
+
+  Registration-only runs never claim work. Add requires an enabled root config and a resolvable native T3 project. The registry may also be edited directly as `{"projects":["/path/to/project"]}`; do not edit concurrently with registration. Empty or missing registry returns setup instructions; removal retains existing thread mappings.
 - Opt in with this root file (see [JSON Schema](t3-workflow.schema.json)):
 
   ```json
@@ -221,8 +228,8 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   ```
 
   Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderHours` (0 disables reminders). Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
-- The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling or extra registry.
-- Before installing this change, merge and sync each intended repository config to its local T3 checkout; ensure the MCP transport can list projects. Preserve the V2 store namespace and existing native threads.
+- The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling.
+- Before installing this change, merge and sync each intended repository config to its local T3 checkout; register each intended primary checkout. Preserve the V2 store namespace and existing native threads.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
@@ -233,19 +240,19 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   The local T3 server must be reachable via its own `t3` CLI on PATH.
 - **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
   runs, and reconcile any active V1 reservations or existing PRs/threads before
-  replacing `~/.t3/workflows/implement-work-item.ts`. V2 registers only
-  `work-item-dispatcher` (version 2); do not replace the V1 file while its runs
+  replacing `~/.t3/workflows/implement-work-item.ts` with `~/.t3/workflows/work-item-dispatcher.ts` (remove the old definition after draining V1/V2 runs; never install both). V3 registers only
+  `work-item-dispatcher` (version 3); do not replace the V1 file while its runs
   still need its definitions. Legacy active workers prevent new dispatch,
   unresolved legacy reservations block the affected item, and the old blocker
   guard is respected. V1 thread mappings are not silently inferred. For
   existing work in progress, finish the old native conversation or reconcile
   its ownership manually before making it Ready.
-- Configure a local, explicitly authorized MCP client for event delivery. Set `T3_DISPATCH_MCP_ENDPOINT` (the running server's `/mcp` URL) and `T3_DISPATCH_MCP_AUTHORIZATION` (its Bearer authorization header) in the T3 server process environment, not in the workflow file, GitHub, or the workflow store. Use credentials authorized to send to these threads. The dispatcher passes them only to the native `t3 acp-mcp-call` helper. No automatic credential issuance or fallback to `t3 thread send`. Both values are now required for project discovery as well as delivery. Without them the tick reports `project-discovery-transport-required` and makes no new claims or sends; configure the transport and retry the next tick. Verify this on your host before enabling unattended dispatch.
+- No custom MCP transport or token is required. Remove obsolete dispatcher MCP settings from the server environment. Preserve the V2 store namespace and register intended projects before enabling unattended dispatch.
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
-  `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
+  `t3 workflow start work-item-dispatcher --input '{}' --key "$(date +%s%N)"`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
   native GH board transition and read-back,
-  auto delivery (idle, active, native PR watcher), human PR feedback, Soren comment filtering, watcher conflict
+  native delivery (idle, active, native PR watcher), human PR feedback, Soren comment filtering, watcher conflict
   wake, blocker resume and persistent state after restart. Then enable the
   interval. The checked-in default retains the existing automatic schedule. Validate project discovery and both WIP limits before enabling.
 - The agent reports actual evidence, PR, blockers, board status and next action
@@ -255,12 +262,12 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 ## Tests
 
 ```bash
-node --experimental-strip-types --check t3-workflow/implement-work-item/implement-work-item.ts
-node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
+node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-item-dispatcher.ts
+node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 ```
 
 Mocked tests cover metadata import and native dependency checks, persistent
 launch/resume, capacity, old worker protection, missing acknowledgement,
 replayed delivery, human/bot comment routing including linked PR reviews,
-pending input and idle reminder guards, paginated legacy history, and a pending-question race during native MCP auto delivery with explicit queue fallback, accepted steer/queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
+pending input and idle reminder guards, paginated legacy history, and explicit registry registration/removal, native CLI pending-question race with recovery, accepted queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
 native watcher identity and deployment-event integration are separate checks.
