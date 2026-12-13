@@ -30,7 +30,7 @@ Related is not a dependency. Without required structured links or eligibility ma
 
 ## Change linkage
 
-Use native work-item/PR associations or verified cross-system links. PR completion options and state/closing keywords can transition linked items according to repository/workflow settings. Enable only under core completion conditions; otherwise disable linked-item completion as authorized and avoid transition keywords/commit mentions. Verify state/reason, intended team board and PR result independently.
+Link exactly one implementation work item using native PR work-item associations (or a verified cross-system closing integration); read back the association and check for competing active PRs. Enable Complete linked work items after merging (`transitionWorkItems`) as authorized and verify the configured transition reaches successful completion, not merely Resolved. Avoid incidental transition keywords or extra linked items. Verify state/reason, intended team board and PR result independently.
 
 ## References
 
