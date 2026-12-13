@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Legacy registration/removal and native adapters; use Rulesync for new Codex/Claude setup."""
+"""Legacy migration/rollback only; use Rulesync for new registrations.
+
+OpenCode V1 remains a native-plugin fallback. Never install legacy hooks beside
+Rulesync-managed hooks in the same effective scope.
+"""
 
 from __future__ import annotations
 
