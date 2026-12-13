@@ -93,6 +93,13 @@ Reserve before changing status or launching. A lost launch acknowledgement
 looks up the exact dispatch title in the registered native project; exactly
 one matching top-level thread is adopted, otherwise keep the reservation
 for manual recovery. Do not rename a thread while launch recovery is pending.
+Eligibility drift (status, dependency set or newly pending board metadata)
+observed before any claim or launch/send is reported as a non-error `skipped`
+result, not a new event. The dispatcher releases only its own unclaimed
+launch reservation or unsent resume marker on that path; existing linked
+threads remain untouched. After an attempted mutation, launch or delivery,
+failures keep the recovery reservation. The journal identifies the failed
+operation and allowlisted/sanitized reason, never raw stderr or credentials.
 Send reserves a marker before the CLI call; a lost acknowledgement is recovered
 only if the corresponding user-message marker is visible in the latest 50
 messages. An invisible queued delivery is ambiguous and is not resent.

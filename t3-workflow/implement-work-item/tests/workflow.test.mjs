@@ -16,7 +16,7 @@ async function run(gen) {
   return next.value;
 }
 function setup() {
-  const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [];
+  const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main" };
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
@@ -24,6 +24,7 @@ function setup() {
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
   let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false;
+  let readHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false;
   const issue = number => ({
     id: "issue" + number, number, state: "OPEN", body: bodies.get(number) ?? "",
     author: { login: authors.get(number) ?? "truong51972" }, editor: editors.has(number) ? { login: editors.get(number) } : null,
@@ -64,8 +65,11 @@ function setup() {
   }) };
   const step = (name, opts, effect) => op(() => run(effect));
   step.try = (name, opts, effect) => op(async () => {
-    try { return { outcome: "done", value: await run(effect) }; }
-    catch (e) { return { outcome: "failed", reason: e.message }; }
+    let result;
+    try { result = { outcome: "done", value: await run(effect) }; }
+    catch (e) { result = { outcome: "failed", reason: e.message }; }
+    journal.set(name,result);
+    return result;
   });
   const T3 = {
     workflow: (name, opts, body) => { const def = { name, opts, body }; defs.push(def); return def; },
@@ -104,7 +108,10 @@ function setup() {
       assert.equal(opts.env.T3_DISPATCH_MCP_AUTHORIZATION,undefined);
       const action=args[1];
       assert.equal(args.at(-1),"--json");
-      if(action==="list") value=[...threads.values()];
+      if(action==="list") {
+        if(failList) throw Error("HTTP 403 private-token");
+        value=[...threads.values()];
+      }
       else if(action==="start") {
         const title=args[args.indexOf("--title")+1];
         const number=Number(/#(\d+)/.exec(title)[1]);
@@ -180,6 +187,7 @@ function setup() {
       } else if (query.includes("issueDependenciesSummary")) {
         if (failDeps) throw Error("Dependency access denied");
         const id = arg("id"), number = Number(id.slice(5)), stale = staleDeps.get(number);
+        dependencyHook(number);
         const deps = stale?.remaining > 0 ? (stale.remaining--, stale.value) : depMap.get(number) ?? [];
         value = { data: { node: { id, issueDependenciesSummary: { totalBlockedBy: deps.length },
           blockedBy: { totalCount: deps.length, pageInfo, nodes: deps } } } };
@@ -189,12 +197,14 @@ function setup() {
         value = { data: { node } };
       } else if (query.includes("on ProjectV2Item {")) {
         const number = Number(arg("id").slice(4));
+        readHook(number);
         value = { data: { node: item(number) } };
       } else value = { data: { node: { closed: false, items: {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
     } else if (args[0] === "issue" && args[1] === "view") value = { state: "OPEN" };
     else if (args[0] === "api" && args.includes("--slurp")) {
+      if(failComments) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
       value=[match ? issueCommentRows.get(Number(match[1]))??[] : prRows.get(args.at(-1).split("?")[0])??[]];
     }
@@ -206,7 +216,9 @@ function setup() {
     execFile: () => {}, promisify: () => execute, realpath: async p => p, delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source + '\nCONFIG.projects=["/mock"]; globalThis.api={launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,
+  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,journal,
+    onItemRead: hook => { readHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
+    failComments: () => { failComments = true; }, failList: () => { failList = true; },
     state: number=>data.get("work-item-dispatch/v2/test/repo/"+number),
     tick:id=>run(dispatcher.body({}, {id})),
     addComment:(id,author=125521466,type="User",number=n)=> {
@@ -649,4 +661,74 @@ test("legacy heading fails closed rather than silently ignoring pending metadata
   const result = await run(s.dispatcher.body({}, { id: "legacy" }));
   assert.match(result[0].error, /Invalid Backlog Properties/);
   assert.equal(s.started.length, 0);
+});
+
+test("Ready to Backlog drift skips without blocking another eligible item",async()=>{
+  const s=setup();s.setReady([42,43]);
+  s.onItemRead(n=>{if(n===42)s.setStatus(42,"Backlog");});
+  const result=await s.tick("drift");
+  assert.equal(result[0].skipped,"Work item changed");
+  assert.ok(!result[0].error);
+  assert.equal(s.state(42),undefined);
+  assert.equal(s.status(42),"Backlog");
+  assert.deepEqual(Array.from(s.started,x=>x.number),[43]);
+});
+test("second preflight drift releases only the unclaimed launch reservation",async()=>{
+  const s=setup();let reads=0;
+  s.onItemRead(n=>{if(n===42&&++reads===2)s.setStatus(42,"Backlog");});
+  const result=await s.tick("late-drift");
+  assert.equal(result[0].skipped,"Work item changed");
+  assert.equal(s.state(42),undefined);
+  assert.equal(s.started.length,0);
+  assert.equal(s.status(42),"Backlog");
+  s.onItemRead(()=>{});s.setStatus(42,"Ready");
+  await s.tick("ready-again");
+  assert.equal(s.started.length,1);
+});
+test("dependency drift is skipped before native launch",async()=>{
+  const s=setup();let reads=0;
+  s.onDependencyRead(n=>{if(n===42&&++reads===2)s.setDeps(42,[open("a")]);});
+  const result=await s.tick("deps-drift");
+  assert.equal(result[0].skipped,"Dependencies changed");
+  assert.equal(s.state(42),undefined);
+  assert.equal(s.started.length,0);
+});
+test("newly observed WIP conservatively consumes capacity",async()=>{
+  const s=setup();s.setReady([42,43,44,45]);
+  s.onItemRead(n=>{if(n===42)s.setStatus(42,"In Progress");});
+  const result=await s.tick("new-wip");
+  assert.equal(result[0].skipped,"Work item changed (WIP)");
+  assert.equal(s.started.length,2);
+});
+test("late resume drift clears only its pending delivery and retains native thread",async()=>{
+  const s=setup();await s.tick("first");s.setStatus(42,"Ready");
+  let reads=0;
+  s.onItemRead(n=>{if(n===42&&++reads===3)s.setStatus(42,"Backlog");});
+  const result=await s.tick("resume-drift");
+  assert.equal(result[0].skipped,"Work item changed");
+  assert.equal(s.state(42).phase,"linked");
+  assert.equal(s.state(42).threadId,"thread1");
+  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.equal(s.sent.length,0);
+  s.onItemRead(()=>{});s.setStatus(42,"Ready");
+  await s.tick("ready-again");
+  assert.equal(s.sent.length,1);
+  assert.equal(s.started.length,1);
+});
+test("operation journal reports sanitized comments, discovery, claim and start errors",async()=>{
+  for(const [fail,expected,reserved] of [
+    ["failComments","Dispatch issue comments: gh command failed (permission denied)",false],
+    ["failList","Dispatch thread discovery: t3 command failed (permission denied)",false],
+    ["failMutation","Dispatch board claim: gh command failed",true],
+    ["loseStart","Dispatch native thread start: t3 command failed",true],
+  ]) {
+    const s=setup();s[fail]();
+    const result=await s.tick("error");
+    assert.match(result[0].error,/Dispatch failed/);
+    const entry=s.journal.get("dispatch-test/repo-42");
+    assert.equal(entry.outcome,"failed");
+    assert.equal(entry.reason,expected);
+    assert.doesNotMatch(entry.reason,/private-token/);
+    assert.equal(Boolean(s.state(42)),reserved);
+  }
 });
