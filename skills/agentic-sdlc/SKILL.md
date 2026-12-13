@@ -35,9 +35,11 @@ Complementary workflows may compose for requested outcomes or required authorize
 
 Use project policy and verified task context to resolve the work management
 and change-review systems independently. Load a matching adapter only when
-platform-specific operations or conventions are relevant. The available
-mapping is [GitHub](adapters/github.md). For other systems, use their verified
-project-specific mapping and capabilities; do not apply this adapter by default.
+platform-specific operations or conventions are relevant. Available mappings:
+[GitHub](adapters/github.md), [GitLab](adapters/gitlab.md), and
+[Azure DevOps](adapters/azure-devops.md). Load only the mapping(s) relevant to
+the current operation. For other systems, use verified project-specific
+mappings and capabilities; never apply an unrelated adapter by default.
 Missing required mappings or capabilities must be reported, not guessed.
 Platform mappings describe representation, not business rules or permissions.
 
