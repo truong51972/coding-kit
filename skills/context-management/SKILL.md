@@ -77,9 +77,10 @@ Host lifecycle hooks may re-surface Context Management routing at session start,
 subagent start, and compaction boundaries. They are context providers/injectors,
 not a second lifecycle engine: a hook firing does not mean `understand`, semantic
 audit, REFLECT, `sync`, or maintenance has run, and existing hooks must not
-mutate durable context. Default REFLECT hooks are registered explicitly through Rulesync for Claude
-Code/Codex; OpenCode keeps its native in-context reminders until equivalent
-runtime behavior is verified. They require host-specific validation and bounded
+mutate durable context. Rulesync is the canonical registration path for Codex, Claude Code, OpenCode V2
+and Antigravity CLI. OpenCode V2 and AGY generated adapters require runtime
+smoke validation before replacing an existing native installation. OpenCode V1
+is no longer bundled; RuleSync owns registration and scripts own runtime logic. They require host-specific validation and bounded
 execution; neither `Stop` nor pre-compaction implies persistence happened.
 
 Keep hook output small and pointer-oriented. Re-read the managed registration
@@ -201,7 +202,7 @@ rulesync generate --config /path/to/context-management/rulesync/rulesync.jsonc \
 ```
 
 The assumption ledger is **opt-in**, not part of `context_ops.py init`.
-Rulesync registration is explicit and includes REFLECT by default for Claude/Codex.
+Rulesync registration is explicit and includes bounded REFLECT for all four targets.
 Use the supported shared skill path at runtime; see the migration and scope guidance. Hook registration
 does not prove the runtime executed them; see [hooks.md](references/hooks.md).
 

@@ -1,7 +1,9 @@
 {
   "targets": [
     "codexcli",
-    "claudecode"
+    "claudecode",
+    "opencode",
+    "antigravity-cli"
   ],
   "features": [
     "hooks"

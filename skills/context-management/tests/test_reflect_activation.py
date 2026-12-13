@@ -14,7 +14,7 @@ from pathlib import Path
 
 
 SKILL = Path(__file__).resolve().parents[1]
-PROVIDER = SKILL / "hooks" / "context_provider.py"
+PROVIDER = SKILL / "scripts" / "context_provider.py"
 CONTEXT_OPS = SKILL / "scripts" / "context_ops.py"
 START = "<!-- context-management:start -->"
 END = "<!-- context-management:end -->"

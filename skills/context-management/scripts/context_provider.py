@@ -111,7 +111,6 @@ def _claude_codex(payload: dict[str, Any]) -> dict[str, Any] | None:
     if event in ("PostToolUse", "PostToolUseFailure"):
         # Only supported post-tool hosts should register this event. Never
         # inspect/modify full experience contents or write repository data.
-        sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
         from failure_guard import handle_hook
 
         observation = dict(payload)
@@ -137,28 +136,85 @@ def _reflect(payload: dict[str, Any], host: str) -> dict[str, Any] | str | None:
     root = _managed_root(_starts_for(payload))
     if root is None:
         return None
-    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
     from reflection_hooks import handle
 
     return handle(root, payload, host)
 
 
-def _antigravity(payload: dict[str, Any]) -> dict[str, Any]:
-    # Antigravity has no SessionStart/compact event. PreInvocation is therefore used
-    # only for invocation 0; later invocations remain a no-op despite the host calling
-    # the command hook again.
-    if payload.get("invocationNum") != 0:
+def _agy(payload: dict[str, Any]) -> dict[str, Any]:
+    """Normalize the AGY CLI hook contract without storing prompt or tool payloads."""
+    root = _managed_root(_starts_for(payload))
+    if root is None:
         return {}
-    if _managed_root(_starts_for(payload)) is None:
+    event = payload.get("hookEventName")
+    if event == "SessionStart":
+        return {"injectSteps": [{"systemMessage": {"systemMessage": BOOTSTRAP_CONTEXT}}]}
+    session = payload.get("conversationId")
+    if not isinstance(session, str) or not session:
         return {}
-    return {"injectSteps": [{"ephemeralMessage": BOOTSTRAP_CONTEXT}]}
+    # Keep subagent state separate and do not force child continuations.
+    parent = payload.get("rootConversationId")
+    if isinstance(parent, str) and parent != session:
+        return {}
+    normalized: dict[str, Any] = {"session_id": session}
+    if event == "PreInvocation":
+        if payload.get("invocationNum") != 0:
+            return {}
+        normalized["hook_event_name"] = "UserPromptSubmit"
+    elif event == "PostToolUse":
+        call = payload.get("toolCall")
+        if not isinstance(call, dict):
+            return {}
+        args = call.get("args")
+        args = dict(args) if isinstance(args, dict) else {}
+        if isinstance(args.get("Path"), str):
+            args["path"] = args["Path"]
+        normalized.update(
+            hook_event_name="PostToolUse", tool_name=call.get("name"),
+            tool_input=args, is_error=bool(payload.get("error")),
+        )
+    elif event == "Stop":
+        if payload.get("fullyIdle") is not True:
+            return {}
+        if payload.get("terminationReason") != "NO_TOOL_CALL":
+            return {}
+        # Only an explicitly initial execution can request continuation.
+        active = payload.get("continuationActive")
+        execution = payload.get("executionNum")
+        if active is not False and active is not True:
+            if not isinstance(execution, int) or isinstance(execution, bool):
+                return {}
+            active = execution > 0
+        normalized.update(hook_event_name="Stop", stop_hook_active=active or (
+            isinstance(execution, int) and execution > 0
+        ))
+    else:
+        return {}
+    from reflection_hooks import handle
+
+    result = handle(root, normalized, "agy")
+    if event == "Stop" and isinstance(result, dict) and result.get("decision") == "block":
+        return {"decision": "continue", "reason": result["reason"]}
+    return {}
+
+
+def _opencode(payload: dict[str, Any]) -> tuple[dict[str, Any] | str | None, int]:
+    """Rulesync V2 emits Claude-style events; Stop continues via exit code 2."""
+    event = payload.get("hook_event_name")
+    if event == "SessionStart":
+        return _claude_codex(payload), 0
+    result = _reflect(payload, "opencode")
+    if event == "Stop" and isinstance(result, dict) and result.get("decision") == "block":
+        return result["reason"], 2
+    # Other events observe/reset state; no unsupported output channel is assumed.
+    return None, 0
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--host",
-        choices=("claude-codex", "antigravity", "claude-reflect", "codex-reflect"),
+        choices=("claude-codex", "claude-reflect", "codex-reflect", "agy", "opencode"),
         required=True,
     )
     args = parser.parse_args()
@@ -174,8 +230,13 @@ def main() -> int:
     output: dict[str, Any] | str | None
     if args.host == "claude-codex":
         output = _claude_codex(payload)
-    elif args.host == "antigravity":
-        output = _antigravity(payload)
+    elif args.host == "agy":
+        output = _agy(payload)
+    elif args.host == "opencode":
+        output, code = _opencode(payload)
+        if code == 2:
+            sys.stderr.write(str(output))
+            return code
     else:
         output = _reflect(payload, args.host.split("-")[0])
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Bounded REFLECT signals for Claude Code / Codex hook adapters.
+"""Bounded REFLECT signals shared by host hook adapters.
 
 Never reads transcript text, calls an LLM, or mutates repository memory.
 The host-specific provider is responsible for formatting hook output.
@@ -17,7 +17,11 @@ from pathlib import Path
 from typing import Any
 
 ACTIVITY_THRESHOLD = 2
-WRITE_TOOLS = frozenset({"Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch"})
+WRITE_TOOLS = frozenset({
+    "Write", "Edit", "MultiEdit", "NotebookEdit", "apply_patch",
+    "write", "edit", "patch", "write_file", "edit_file",
+    "write_to_file", "replace_file_content", "multi_replace_file_content",
+})
 MEMORY_SEGMENTS = (".agents/contexts/", ".agents/experiences/", ".agents/assumptions/")
 REASON_PREFIX = "Blocked by Context Management for REFLECT."
 REASON = (
@@ -76,7 +80,7 @@ def _memory_only(tool_input: Any, *, patch_command: bool = False) -> bool:
     if not isinstance(tool_input, dict):
         return False
     targets = [
-        tool_input.get("file_path"), tool_input.get("path"),
+        tool_input.get("file_path"), tool_input.get("path"), tool_input.get("filePath"),
         tool_input.get("notebook_path"),
     ]
     patch = tool_input.get("patch") or tool_input.get("patch_text") or tool_input.get("patchText")
@@ -191,7 +195,7 @@ def _handle(path: Path, payload: dict[str, Any], host: str) -> dict[str, Any] | 
                   (isinstance(code, int) and not isinstance(code, bool) and code != 0))
         source_changed = False
         if tool in WRITE_TOOLS:
-            if _memory_only(payload.get("tool_input"), patch_command=tool == "apply_patch"):
+            if _memory_only(payload.get("tool_input"), patch_command=tool in {"apply_patch", "patch"}):
                 return None
             source_changed = not failed
         elif tool in ("Bash", "PowerShell") and host == "claude":
