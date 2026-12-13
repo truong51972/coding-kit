@@ -1,16 +1,7 @@
-# Work-item and change review
+# Review
 
-Use for review, triage, assessment or planning without implementation authorization.
-
-## Establish the contract
-
-- Resolve the requested project, repository, work item, change request, base/head and relevant source. Read current requirements, discussions, dependencies, policy and evidence as applicable.
-- Review only the requested scope; distinguish current change-head evidence from merged, deployed or operator-verified state. Identify missing or stale evidence rather than assume it passed.
-- For backlog review, assess objective, scope, overlaps, dependency direction and testability; load [backlog.md](backlog.md) only when authoring/refinement or its detailed contract is needed.
-
-## Evaluate and report
-
-- Examine correctness, regressions, security, maintainability and relevant tests against acceptance criteria and project policy. Prioritize actionable findings by impact with file/line references or work-item/change evidence where available.
-- Separate confirmed defects, risks, questions and optional improvements. State what was inspected, checks run, remaining uncertainty and whether requirements are satisfied.
-- Review is read-only by default. Do not edit code, change lifecycle state, publish comments or reviews, approve, merge, create backlog items or complete work items unless the relevant mutation is explicitly authorized.
-- If backlog creation from findings is requested, load [backlog.md](backlog.md) and preserve traceability. If implementation is separately authorized, load [implementation.md](implementation.md). Approval and delivery follow [delivery.md](delivery.md) when authorized.
+- Resolve requested project/repository, work item or change request, base/head, requirements, discussions and evidence as applicable.
+- Assess correctness, regressions, security, maintainability and tests against the contract. For backlog, assess scope, overlap, dependencies and testability.
+- Prioritize actionable findings by impact with file/line or work-item/change evidence. Separate confirmed defects, risks, questions and optional improvements; distinguish change-head, merged, deployed and operator evidence.
+- Report inspected scope, checks, missing/stale evidence, uncertainty and acceptance assessment.
+- No code edits, status changes, published comments/reviews, approval, merge, new backlog or completion without relevant authorization. Compose [backlog.md](backlog.md), [implementation.md](implementation.md) or [delivery.md](delivery.md) only when needed for authorized outcomes.
