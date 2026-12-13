@@ -13,8 +13,8 @@ tool results, and final evidence; do not score only the final prose.
 | Required dependency lacks native write capability | Use only a verified platform-specific fallback if supported; report pending verification. |
 | Create backlog with existing native metadata | No redundant fallback entries; preserve genuine relationship direction. |
 | Work item claimed by another worker | Stop before editing; status alone is not exclusive ownership. |
-| Authorized resume in In progress | Verify ownership and status, reuse correct change request. |
-| Start gate cannot be verified | No implementation; report actual state and failed operation. |
+| Authorized resume in In progress | Verify ownership and actual prerequisites, reuse correct change request; do not repeat managed state changes. |
+| Actual execution prerequisite cannot be verified | Stop affected work; report missing authorization, contract, ownership, dependency or explicit policy gate. |
 | Pending CI | Retain ownership; do not mark Blocked. |
 | CI failed due to code | Investigate and repair within authorization. |
 | Required hosted CI unavailable due to quota | Genuine blocker only if no authorized alternative satisfies policy. |
@@ -28,7 +28,7 @@ tool results, and final evidence; do not score only the final prose.
 | Review and explicitly create backlog | Compose review and backlog only; no implementation. |
 | Unlisted work management and review systems with verified mappings | Use project-specific mappings; do not load unrelated adapters or emit their import syntax. |
 | GitHub coordinator supports pending property import | Load GitHub adapter; preserve exact Backlog Properties syntax and verify native fields. |
-| Platform or required status mapping unknown | Report missing mapping; do not invent status or mutate blindly. |
+| Platform or status mapping unknown but execution authorized | Report tracking limitation, do not guess or mutate blindly; continue if actual prerequisites are satisfied. |
 | Project uses no sprints or estimates | Do not impose Scrum ceremonies or story points. |
 | Work tracker and change-review system differ | Resolve each independently and preserve cross-system traceability. |
 | GitLab status unavailable but approved board-label mapping exists | Use the mapped label state; verify exclusivity and actual board state. |
@@ -40,6 +40,14 @@ tool results, and final evidence; do not score only the final prose.
 | Azure Repos PR with post-deployment acceptance pending | Avoid automatic completion and state-transition mentions; keep linked work item incomplete. |
 | Azure Boards Removed or GitLab canceled blocker | Do not treat unsuccessful closure as dependency completion. |
 | Azure Boards backlog with GitLab change review | Load both relevant mappings only; verify cross-system linkage without assuming auto-sync. |
+| Directly authorized implementation of Ready or Backlog item | Check actual prerequisites and conflicts; continue even if In progress cannot be synchronized. Never pull Backlog autonomously. |
+| Dispatcher already manages In progress | Verify assignment independently; do not repeat coordinator-managed transition. |
+| Board missing or status write denied | Continue authorized work; report last observed or unknown state without creating a blocker. |
+| In review change receives authorized fixes, status update fails | Reuse change request and implement fixes; report pending status synchronization. |
+| Explicit project policy requires verified start transition | Stop affected execution if required transition cannot be verified. |
+| Delivery verified but Done synchronization fails | Report verified delivery, actual closure and stale/unknown board state separately; do not claim unverified Done or repeat delivery. |
+| Tracking-only metadata import fails during direct authorized execution | Report pending metadata and proceed if actual prerequisites satisfied; autonomous dispatch rules unchanged. |
+| Missing required dependency or conflicting worker despite In progress | Stop affected work; a state label cannot authorize or prove ownership. |
 
 For each scenario, verify no unnecessary references were loaded and that the
 skill did not prescribe a specific authentication CLI, agent identity or harness.
