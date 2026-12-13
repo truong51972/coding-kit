@@ -9,9 +9,9 @@ Verify existing assignment/claim and check workers, branches and change requests
 ## Implement
 
 - Read current discussions and owning source; preserve scope.
-- Prefer one item and one change request. Verify repository, branch, remote, base and head; reuse the intended request for fixes. No force-push, default-branch push or retarget without authorization.
+- Require one tracked implementation item per active change request and vice versa. Inspect existing native links and reuse the intended request for all fixes. Replace an abandoned, unmerged request only after confirming it is inactive; preserve history. Verify repository, branch, remote, base and head. No force-push, default-branch push or retarget without authorization.
 - Implement, test, self-review and push to the authorized head. Update acceptance checklist only from verified evidence; distinguish change-head, merged, deployed and operator validation.
-- Link the change to the item; use non-closing linkage unless all automatic-completion conditions in [delivery.md](delivery.md) are satisfied. Load delivery only when applicable.
+- Establish and read back the native closing relationship when opening or reusing the request; verify exactly the intended item and no competing active request. Plain mentions are not linkage. Recheck after updates affecting linkage or target. If unavailable, report the missing capability and resolve before delivery; do not silently substitute references or block otherwise authorized coding. Follow [delivery.md](delivery.md) for merge acceptance.
 - At handoff, reconcile available item/change evidence, checklist and tracking state. Review-ready is not completion.
 
 ## Lifecycle
