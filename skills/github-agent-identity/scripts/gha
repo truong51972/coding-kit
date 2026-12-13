@@ -306,28 +306,7 @@ def install():
     if str(destination.parent) not in os.environ.get("PATH", "").split(os.pathsep):
         print("Ensure ~/.local/bin is on PATH, or use the absolute path.", file=sys.stderr)
 
-def register_agent(path, name, display_name):
-    path = Path(path).expanduser().absolute()
-    if path.is_symlink():
-        raise ValueError("Specify the actual instruction file, not a symlink.")
-    if not display_name.strip() or any(c in display_name for c in "\r\n`"):
-        raise ValueError("Display name must be a nonempty single line without backticks.")
-    declaration = f"You are {display_name} (`{name}`). Consult the `github-agent-identity` skill before performing GitHub operations."
-    path.parent.mkdir(parents=True, exist_ok=True)
-    old = path.read_bytes() if path.exists() else b""
-    line = declaration.encode("utf-8")
-    first, sep, rest = old.partition(b"\n")
-    managed = re.fullmatch(rb"You are .+ \(`[A-Za-z0-9_-]+`\)\. Consult the `github-agent-identity` skill before performing GitHub operations\.\r?", first)
-    if managed:
-        result = line + (b"\r\n" if first.endswith(b"\r") else b"\n") + rest
-    else:
-        result = line + b"\n" + old
-    if result != old:
-        mode = stat.S_IMODE(path.stat().st_mode) if path.exists() else 0o600
-        atomic_write(path, result.decode("utf-8"), mode)
-    print("Registered identity in " + str(path))
-
-def setup(app_id, pem, display_name, agents_file):
+def setup(app_id, pem, display_name):
     if app_id <= 0:
         raise ValueError("App ID must be positive.")
     source = key_path(pem)
@@ -362,7 +341,6 @@ def setup(app_id, pem, display_name, agents_file):
                 delete_managed_key(pem)
         if old_key is not None and old_key != pem:
             delete_managed_key(old_key)
-    register_agent(agents_file, PROFILE, cfg["display_name"])
     print("Configured: " + PROFILE + " (" + login + ")")
 
 def append_config(env, entries):
@@ -548,18 +526,16 @@ def main(argv=None):
             parser.add_argument("--app-id", type=int)
             parser.add_argument("--key")
             parser.add_argument("--name")
-            parser.add_argument("--agents-file")
             opt = parser.parse_args(args[1:])
             PROFILE = profile_name(opt.profile)
             def required(value, prompt):
                 if value is not None:
                     return value
                 if not sys.stdin.isatty():
-                    raise ValueError("Supply --app-id, --key and --agents-file in noninteractive setup.")
+                    raise ValueError("Supply --app-id and --key in noninteractive setup.")
                 return input(prompt).strip()
             setup(int(required(opt.app_id, "GitHub App ID: ")),
-                  required(opt.key, "Private key path: "), opt.name,
-                  required(opt.agents_file, "Instruction file path (e.g. ~/.codex/AGENTS.md): "))
+                  required(opt.key, "Private key path: "), opt.name)
         elif len(args) >= 2 and args[1] in ("git", "gh"):
             PROFILE = profile_name(args[0])
             dispatch(args[1], args[2:], os.getcwd())

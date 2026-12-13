@@ -52,8 +52,11 @@ policy; a separate deployment event source is not yet wired.
 ## Identity
 
 Configure the restored [GitHub Agent Identity skill](../../skills/github-agent-identity/SKILL.md)
-and local GHA profile `soren` before enabling unattended dispatch. The brief
-requires GHA for commits, pushes, PRs, issue and review comments, and other
+and local GHA profile `soren` before enabling unattended dispatch. GHA setup
+only manages credentials, never instruction files. Each newly launched native
+thread receives its identity declaration as the first line of the brief, from
+`CONFIG.agentName` and `CONFIG.agentProfile`. The brief requires GHA for commits,
+pushes, PRs, issue and review comments, and other
 repository writes. No fallback to human repository-write credentials or native
 host write tools that bypass GHA. This is routing guidance, not a security sandbox.
 Dispatcher uses the existing authenticated `gh` for personal Project and
@@ -208,6 +211,9 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   Board status names and the human author ID allowlist must match your project.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
+  See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
+  and Actions write access to rerun failed CI. Remove any old generated identity
+  line from instruction files; the dispatcher now supplies it per new thread.
   The local T3 server must be reachable via its own `t3` CLI on PATH.
 - **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
   runs, and reconcile any active V1 reservations or existing PRs/threads before
