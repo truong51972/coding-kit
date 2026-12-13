@@ -17,12 +17,14 @@ Use flow-based, incremental delivery. Do not impose Scrum, sprints or estimates.
 
 ## Route by intent
 
+Default to implementing or continuing the current work. Use other workflows only when explicitly requested. Default intent does not expand authorization or waive execution prerequisites.
+
 Load only relevant references; compose for authorized outcomes, not by default.
 
 | Intent | Reference |
 | --- | --- |
 | Backlog, refinement, priority, dependencies | [backlog](references/backlog.md) |
-| Implement or resume | [implementation](references/implementation.md) |
+| Implement / continue (default) | [implementation](references/implementation.md) |
 | Review, triage, plan | [review](references/review.md) |
 | Acceptance, merge, release, verify, close | [delivery](references/delivery.md) |
 
