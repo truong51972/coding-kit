@@ -257,6 +257,11 @@ test("v2 only registers the dispatcher, native launch has no structured result",
   assert.ok(args.includes("origin/main"));
   assert.ok(!args.includes("--wait")&&!args.includes("--output-schema"));
   assert.equal(args[3].split("\n")[0], "You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.");
+  assert.match(args[3],/configured GHA profile soren for Git commits, pushes, PRs, issue\/review comments and other repository writes/);
+  assert.match(args[3],/Use native gh project or gh api with the existing authorized user authentication for Projects v2 operations only/);
+  assert.match(args[3],/Verify the actual board status after each transition/);
+  assert.match(args[3],/Never use native gh for repository writes/);
+  assert.match(args[3],/If Project access is missing, report the actual status and failed transition/);
   assert.match(args[3],/native PR watcher/);
   assert.equal(s.state(42).threadId,"thread1");
   assert.equal(s.state(42).phase,"linked");
