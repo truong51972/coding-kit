@@ -66,7 +66,7 @@ repository writes, including mixed API mutations; report missing Project access
 and the actual state rather than falling back. Board edits are attributed to the
 user; repository comments and PRs remain attributed to Soren.
 
-Host trust defaults to the authenticated native `gh api user` human. Optionally set `T3_DISPATCH_COMMENT_AUTHOR_IDS` to a comma-separated explicit list of positive GitHub user IDs. Only GitHub User authors in this list are forwarded; bots, including Soren, are ignored by dispatcher. The existing property-import
+Host trust defaults to the authenticated native `gh api user` human, resolved on every discovery tick; no personal login or numeric account ID is built into the dispatcher. Use your own authenticated human account; explicit host allowlists are optional. Optionally set `T3_DISPATCH_COMMENT_AUTHOR_IDS` to a comma-separated explicit list of positive GitHub user IDs. Only GitHub User authors in this list are forwarded; bots, including Soren, are ignored by dispatcher. The existing property-import
 author allowlist is independent. GitHub comments posted by a connector using
 the same human account remain indistinguishable from that account's own comments.
 
@@ -222,7 +222,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
   Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderHours` (0 disables reminders). Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
 - The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling or extra registry.
-- Before installing this change, merge and sync each intended repository config to its local T3 checkout (including Omni-Agent); ensure the MCP transport can list projects. Preserve the V2 store namespace and existing native threads.
+- Before installing this change, merge and sync each intended repository config to its local T3 checkout; ensure the MCP transport can list projects. Preserve the V2 store namespace and existing native threads.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
