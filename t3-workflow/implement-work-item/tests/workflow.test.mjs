@@ -96,14 +96,23 @@ function setup() {
       assert.equal(opts.env.T3_ACP_MCP_ENDPOINT,"http://localhost:3773/mcp");
       assert.equal(opts.env.T3_ACP_MCP_AUTHORIZATION,"Bearer mock");
       const {threadId,message,mode}=JSON.parse(args[2]);
-      assert.equal(mode,"queue");
+      assert.ok(["auto","queue"].includes(mode));
       const thread=threads.get(threadId);
       if(!thread) throw Error("Missing thread");
-      if(questionAtSend) { questionAtSend=false; thread.pendingRequestCount=1; }
-      sent.push({id:threadId,message});
+      if(questionAtSend) {
+        questionAtSend=false; thread.pendingRequestCount=1;
+        assert.equal(mode,"auto");
+        return {stdout:JSON.stringify({isError:true,structuredContent:{
+          code:"thread_not_sendable",
+          message:"Nothing was sent: thread "+threadId+" is waiting on a question, and a message cannot reach it."
+        }})};
+      }
+      const delivery=mode==="queue"||thread.status==="queued"||thread.status==="starting"||thread.status==="preparing"
+        ?"queued":thread.status==="running"?"steered":"started";
+      sent.push({id:threadId,message,mode,delivery});
       if(!hideSend) thread.messages.push({role:"user",text:message});
       if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
-      value={structuredContent:{threadId,messageId:"message"+sent.length,delivery:"queued"}};
+      value={structuredContent:{threadId,messageId:"message"+sent.length,delivery,...(delivery==="steered"?{read:false}:{})}};
     } else if (file === "t3") {
       assert.equal(opts.env.T3_DISPATCH_MCP_AUTHORIZATION,undefined);
       const action=args[1];
@@ -305,11 +314,13 @@ test("legacy history pagination preserves an unresolved old run",async()=>{
   await s.tick("first");
   assert.equal(s.started.length,0);
 });
-test("queue delivery cannot auto-answer a question appearing after the read",async()=>{
+test("explicit question-race refusal falls back to native queue without answering",async()=>{
   const s=setup();await s.tick("first");s.addComment(10);s.questionAtSend();
   await s.tick("second");
   assert.equal(s.threads.get("thread1").pendingRequestCount,1);
   assert.equal(s.sent.length,1);
+  assert.equal(s.sent[0].mode,"queue");
+  assert.equal(s.state(42).cursor,10);
   assert.equal(s.commands.filter(c=>c.file==="t3"&&c.args[0]==="thread"&&c.args[1]==="send").length,0);
 });
 test("missing MCP transport leaves the event and mapping unreserved",async()=>{
@@ -335,7 +346,7 @@ test("closed dependency resumes same native thread and same blocker set does not
   assert.equal(s.sent.length,2);
   assert.equal(s.started.length,1);
 });
-test("trusted human comments queue once; baseline, bot and untrusted authors excluded",async()=>{
+test("trusted human comments steer once; baseline, bot and untrusted authors excluded",async()=>{
   const s=setup();s.addComment(10);
   await s.tick("first");
   s.addComment(11,125521466,"Bot");s.addComment(12,999);
@@ -343,11 +354,41 @@ test("trusted human comments queue once; baseline, bot and untrusted authors exc
   s.threads.get("thread1").status="running";
   const result=await s.tick("feedback");
   assert.equal(result[0].event,"comments");
+  assert.equal(s.sent[0].mode,"auto");
+  assert.equal(s.sent[0].delivery,"steered");
+  assert.equal(s.state(42).pendingDelivery,undefined);
   assert.match(s.sent[0].message,/#issuecomment-13/);
   assert.doesNotMatch(s.sent[0].message,/#issuecomment-(10|11|12|14)/);
   assert.equal(s.state(42).cursor,14);
   await assert.rejects(s.tick("again"),/No actionable/);
   assert.equal(s.sent.length,1);
+});
+test("native PR watcher stays active when issue feedback starts the same completed thread",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");
+  t.status="completed";t.activeRunId=null;t.group="working";
+  t.pullRequests=[{repository:s.repo,number:99,watching:true,state:"open"}];
+  t.openPullRequestCount=1;s.addComment(10);
+  const result=await s.tick("watch-feedback");
+  assert.equal(result[0].event,"comments");
+  assert.equal(s.sent[0].id,"thread1");
+  assert.equal(s.sent[0].mode,"auto");
+  assert.equal(s.sent[0].delivery,"started");
+  assert.equal(s.state(42).cursor,10);
+  assert.equal(t.pullRequests[0].watching,true);
+  assert.equal(s.started.length,1);
+  await assert.rejects(s.tick("watch-again"),/No actionable/);
+  assert.equal(s.sent.length,1);
+});
+test("auto delivery accepts a queued acknowledgement while a turn is starting",async()=>{
+  const s=setup();await s.tick("first");
+  s.threads.get("thread1").status="starting";s.addComment(10);
+  const result=await s.tick("starting-feedback");
+  assert.equal(result[0].event,"comments");
+  assert.equal(s.sent[0].mode,"auto");
+  assert.equal(s.sent[0].delivery,"queued");
+  assert.equal(s.state(42).cursor,10);
+  assert.equal(s.state(42).pendingDelivery,undefined);
 });
 test("owner-viewer PR fallback routes trusted human general, inline and submitted review once",async()=>{
   const s=setup();await s.tick("first");
@@ -367,6 +408,8 @@ test("owner-viewer PR fallback routes trusted human general, inline and submitte
   ]);
   const result=await s.tick("pr-feedback");
   assert.equal(result[0].event,"pr-feedback");
+  assert.equal(s.sent[0].mode,"auto");
+  assert.equal(s.sent[0].delivery,"started");
   assert.match(s.sent[0].message,/#issuecomment-101/);
   assert.match(s.sent[0].message,/#discussion_r102/);
   assert.match(s.sent[0].message,/#pullrequestreview-104/);
