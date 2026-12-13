@@ -40,9 +40,7 @@ Start omits `--wait`; event delivery uses native MCP `t3_thread_send` with `mode
 | Closed/archived/missing board item | Stop routine routing; retain mapping for audit/reopen |
 | Lost start or send acknowledgement | Reconcile; never blindly launch/send twice |
 
-WIP is the configured maximum of three open board items in In Progress or In Review,
-plus uncertain launch reservations not already counted. It is not T3 provider-level
-concurrency. Manual WIP counts. Blocked work releases its board WIP slot. Backlog
+WIP is bounded by both the host-wide `CONFIG.concurrency` (default three across all enabled repositories) and each repository's `maxWip` (default three). Count open board items in configured In Progress/In Review states plus uncertain launch reservations not already counted. It is not T3 provider-level concurrency. Manual WIP counts. Blocked work releases its board WIP slot. Backlog
 is never pulled. Dependencies must be closed as completed; Blocked requires at
 least one dependency, and the same resolved dependency set is not retried
 automatically. No merge, deployment or issue closure by the dispatcher. The agent
@@ -68,15 +66,13 @@ repository writes, including mixed API mutations; report missing Project access
 and the actual state rather than falling back. Board edits are attributed to the
 user; repository comments and PRs remain attributed to Soren.
 
-`CONFIG.commentAuthorIds` contains explicit human account IDs (default
-`125521466`, truong51972). Only GitHub User authors in this list are forwarded;
-bots, including Soren, are ignored by dispatcher. The existing property-import
+Host trust defaults to the authenticated native `gh api user` human. Optionally set `T3_DISPATCH_COMMENT_AUTHOR_IDS` to a comma-separated explicit list of positive GitHub user IDs. Only GitHub User authors in this list are forwarded; bots, including Soren, are ignored by dispatcher. The existing property-import
 author allowlist is independent. GitHub comments posted by a connector using
 the same human account remain indistinguishable from that account's own comments.
 
 T3 0.1.16 [PR watcher source](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/orchestration-v2/pullRequestWatch.ts)
 filters remarks from the authenticated viewer (or PR author as fallback).
-Therefore `routeHumanPrFeedback: true` is the default for a human-authenticated
+Therefore `events.prFeedback: true` is the repository default for a human-authenticated
 T3 host. Dispatcher handles only human remarks on native-linked PRs in the
 same repository, not CI/conflicts. If native T3 is configured with a separate
 agent identity and verified to wake on human feedback, disable this flag to
@@ -179,10 +175,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 - The registered board must already contain the issue (use GitHub Project
   auto-add or add it manually). Status is not imported. The importer never
   approves work or dispatches a Backlog item.
-- Only explicit `CONFIG.propertyAuthors` (author and last editor, when edited)
-  can supply metadata. Configure this allowlist for your trusted writers and
-  the workflow's authenticated identity before enabling imports. Do not use
-  broad public contributor access.
+- Only host-trusted property authors (author and last editor, when edited) can supply metadata. Default: authenticated native gh human. Set `T3_DISPATCH_PROPERTY_AUTHORS` to a comma-separated list of trusted GitHub logins if needed. Repository configuration cannot expand this allowlist.
 - Native relationships are additive, including completed dependencies. Existing
   conflicting scalar values or parent assignments are not overwritten. Do not
   create missing types, Priority fields or options automatically. Priority
@@ -216,9 +209,20 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
 ## Setup and operation
 
-- Configure registered primary repository roots in `CONFIG.projects`; use
-  `{ path: "/path/to/repo", boardId: "PVT_..." }` if multiple linked boards match.
-  Board status names and the human author ID allowlist must match your project.
+- Add the primary checkout to T3. Each tick calls the native paginated `t3_project_list` MCP tool, skips archived/deleted projects, and reads only `t3-workflow.json` at each registered root. No extra registry, folder scans, or direct database access.
+- Opt in with this root file (see [JSON Schema](t3-workflow.schema.json)):
+
+  ```json
+  {
+    "version": 1,
+    "enabled": true,
+    "maxWip": 3
+  }
+  ```
+
+  Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderHours` (0 disables reminders). Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
+- The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling or extra registry.
+- Before installing this change, merge and sync each intended repository config to its local T3 checkout (including Omni-Agent); ensure the MCP transport can list projects. Preserve the V2 store namespace and existing native threads.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
@@ -236,14 +240,14 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   guard is respected. V1 thread mappings are not silently inferred. For
   existing work in progress, finish the old native conversation or reconcile
   its ownership manually before making it Ready.
-- Configure a local, explicitly authorized MCP client for event delivery. Set `T3_DISPATCH_MCP_ENDPOINT` (the running server's `/mcp` URL) and `T3_DISPATCH_MCP_AUTHORIZATION` (its Bearer authorization header) in the T3 server process environment, not in the workflow file, GitHub, or the workflow store. Use credentials authorized to send to these threads. The dispatcher passes them only to the native `t3 acp-mcp-call` helper. No automatic credential issuance or fallback to `t3 thread send`. Without both values, new native starts still work, but event delivery reports `delivery-transport-required` before claiming an existing item or reserving a message; configure the transport and retry the next tick. Verify this on your host before enabling unattended dispatch.
+- Configure a local, explicitly authorized MCP client for event delivery. Set `T3_DISPATCH_MCP_ENDPOINT` (the running server's `/mcp` URL) and `T3_DISPATCH_MCP_AUTHORIZATION` (its Bearer authorization header) in the T3 server process environment, not in the workflow file, GitHub, or the workflow store. Use credentials authorized to send to these threads. The dispatcher passes them only to the native `t3 acp-mcp-call` helper. No automatic credential issuance or fallback to `t3 thread send`. Both values are now required for project discovery as well as delivery. Without them the tick reports `project-discovery-transport-required` and makes no new claims or sends; configure the transport and retry the next tick. Verify this on your host before enabling unattended dispatch.
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
   `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
   native GH board transition and read-back,
   auto delivery (idle, active, native PR watcher), human PR feedback, Soren comment filtering, watcher conflict
   wake, blocker resume and persistent state after restart. Then enable the
-  interval. The checked-in default retains the existing automatic schedule.
+  interval. The checked-in default retains the existing automatic schedule. Validate project discovery and both WIP limits before enabling.
 - The agent reports actual evidence, PR, blockers, board status and next action
   in the same conversation and on GitHub through GHA; the dispatcher journal
   reports coordination results without posting fallback comments as the owner.
