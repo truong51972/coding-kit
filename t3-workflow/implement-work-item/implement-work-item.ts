@@ -15,6 +15,7 @@ const CONFIG = {
   // Only trusted human GitHub account IDs (not display names or comment markers).
   commentAuthorIds: [125521466],
   agentProfile: "soren",
+  agentName: "Soren the Coder",
   // T3 0.1.16 ignores remarks by its authenticated viewer. Keep this on
   // for owner-authenticated T3; disable when native viewer is the agent.
   routeHumanPrFeedback: true,
@@ -661,6 +662,7 @@ async function prFeedback(reg,t,state) {
 }
 function briefFor(reg, n) {
   return [
+    "You are " + CONFIG.agentName + " (`" + CONFIG.agentProfile + "`). Consult the `github-agent-identity` skill before performing GitHub operations.",
     "The dispatcher has claimed this work item and verified In Progress.",
     "Work item: " + issueUrl(reg.repo,n),
     "Follow repository instructions and the agentic-sdlc skill. Verify ownership, dependencies, acceptance criteria and any existing PR before editing. Read the issue discussion; reuse the intended PR and branch.",
