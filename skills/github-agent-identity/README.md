@@ -79,7 +79,16 @@ gha soren gh run list -R OWNER/REPO --limit 5
 
 Replace `OWNER/REPO` with an installed repository. Read checks do not prove write permissions; test a real write in a disposable repository before unattended operation.
 
-Use `gha soren git` for commits and pushes and `gha soren gh` for GitHub operations. Keep ordinary `git` and `gh` for personal operations. Never fall back to personal credentials for agent writes. Personal GitHub Projects require separate authorized credentials.
+Use `gha soren git` for commits and pushes and `gha soren gh` for repository operations (PRs, issues, comments, reviews, relationships and Actions). Use native `gh project` or `gh api` only for authorized Projects v2 operations, including Status, Priority and other project fields. Never fall back to personal credentials for repository writes. Project writes use the authenticated user identity, not Soren. Projects (classic) repository permission does not grant Personal Projects v2 access.
+
+In a human shell, verify the existing native GH authentication has access to the intended project; if needed, the owner can authorize the `project` scope:
+
+```sh
+gh auth refresh -s project
+gh project view PROJECT_NUMBER --owner OWNER
+```
+
+A read check does not prove write permission. Verify an authorized field update and read it back on a disposable project item before unattended operation. Do not automatically refresh authentication or obtain credentials from agent threads.
 
 ## Troubleshooting
 
@@ -88,6 +97,7 @@ Use `gha soren git` for commits and pushes and `gha soren gh` for GitHub operati
 | Private key permission error | Move the PEM to the Linux filesystem, set mode 0600, and verify ownership. |
 | Legacy Devbox wrapper error | Run `type -a git gh`; follow the migration guide in [SKILL.md](SKILL.md). |
 | Authentication or execution failed | Verify the App installation includes the target repository and updated permissions were approved. Check App ID/key and network if needed. |
+| Project Status remains unchanged | Use native user-authenticated `gh` for Projects v2, verify the project/item/field and read back the mutation; report missing access without falling back for repository writes. |
 | HTTP 403 when rerunning CI | Grant Actions read and write, approve the installation permission update and refresh the cached token. |
 
 For T3, configure the agent profile (e.g. `soren`) and ensure its server environment can find GHA. See [SKILL.md](SKILL.md) for agent routing rules.

@@ -16,8 +16,12 @@ permission or safety boundaries.
   views. Discover repository policy, project, fields, and status mapping first.
 - Prefer native Issue Type (Feature, Task, Bug), priority, sub-issues,
   dependencies and milestones to duplicated labels or title prefixes.
-- Prefer `gh` commands; use `gh api` (REST or GraphQL) when needed. Verify
-  permissions, actual field IDs, and results. Do not invent configuration.
+- Prefer `gh` commands; use `gh api` (REST or GraphQL) when needed. When a
+  GitHub App agent identity is declared, follow `github-agent-identity` routing:
+  use `gha PROFILE gh` for repository writes (including issue relationships)
+  and native `gh` for authorized Projects v2 operations only. Command examples
+  in this skill must respect that routing. Verify permissions, actual field IDs,
+  and results. Do not invent configuration.
 - Use one authoritative status and native synchronization where configured;
   do not maintain a second independent lifecycle.
 

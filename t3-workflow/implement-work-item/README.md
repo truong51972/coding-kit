@@ -61,9 +61,12 @@ repository writes. No fallback to human repository-write credentials or native
 host write tools that bypass GHA. This is routing guidance, not a security sandbox.
 Dispatcher uses the existing authenticated `gh` for personal Project and
 dependency operations; it does not inject that credential into the thread.
-Agent board transitions require an already explicitly authorized Project-only
-credential; otherwise report the manual transition. GHA App tokens do not
-automatically authorize personal Projects.
+Agent board transitions use native `gh project` or `gh api` with existing
+authorized user authentication, only for Projects v2 operations. Verify each
+transition by reading back the actual status. Never use native `gh` for agent
+repository writes, including mixed API mutations; report missing Project access
+and the actual state rather than falling back. Board edits are attributed to the
+user; repository comments and PRs remain attributed to Soren.
 
 `CONFIG.commentAuthorIds` contains explicit human account IDs (default
 `125521466`, truong51972). Only GitHub User authors in this list are forwarded;
@@ -219,8 +222,10 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
-  and Actions write access to rerun failed CI. Remove any old generated identity
-  line from instruction files; the dispatcher now supplies it per new thread.
+  and Actions write access to rerun failed CI. Verify native `gh` has authorized
+  Project write access and read-back on a disposable item. Remove any old
+  generated identity line from instruction files; the dispatcher now supplies
+  it per new thread.
   The local T3 server must be reachable via its own `t3` CLI on PATH.
 - **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
   runs, and reconcile any active V1 reservations or existing PRs/threads before
@@ -235,6 +240,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
   `t3 workflow start work-item-dispatcher --input '{}'`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
+  native GH board transition and read-back,
   queue delivery, human PR feedback, Soren comment filtering, watcher conflict
   wake, blocker resume and persistent state after restart. Then enable the
   interval. The checked-in default retains the existing automatic schedule.
