@@ -123,6 +123,8 @@ Each `skills/<name>/SKILL.md` defines the skill's entry point. There is **no rep
 
 ## Contributing and local development
 
+CI uses one `verify` job with a shared checkout and Python 3.12 / Node.js 22 setup only when needed. Pull requests and pushes to `main` always evaluate changed paths; only affected check groups run. Root README changes run Context Management and Agentic SDLC; dispatcher README changes run T3 and Agentic SDLC. CI configuration or routing-script changes, manual dispatch, and unavailable change ranges run all groups. Superseded PR runs are canceled; main pushes are not canceled by other pushes. GHA still supports Python 3.10+ at runtime, but hosted tests now use 3.12.
+
 ```sh
 git clone https://github.com/truong51972/coding-kit.git
 cd coding-kit

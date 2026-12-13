@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A new revision supersedes an older run for the same PR. Main pushes have
+# independent groups so a later, disjoint push cannot cancel required checks.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect affected checks
+        id: scope
+        run: python3 .github/scripts/ci_scope.py
+
+      - uses: actions/setup-python@v5
+        if: steps.scope.outputs.python == 'true'
+        with:
+          python-version: '3.12'
+
+      - uses: actions/setup-node@v4
+        if: steps.scope.outputs.t3 == 'true'
+        with:
+          node-version: '22'
+
+      - name: Install Python validation dependencies
+        if: steps.scope.outputs.context == 'true' || steps.scope.outputs.sdlc == 'true'
+        env:
+          CHECK_CONTEXT: ${{ steps.scope.outputs.context }}
+          CHECK_SDLC: ${{ steps.scope.outputs.sdlc }}
+        run: |
+          args=()
+          if [[ "$CHECK_CONTEXT" == true ]]; then args+=("pytest>=8,<10"); fi
+          if [[ "$CHECK_SDLC" == true ]]; then args+=(-r skills/agentic-sdlc/evals/requirements.txt); fi
+          python -m pip install --disable-pip-version-check "${args[@]}"
+
+      - name: Context Management
+        if: steps.scope.outputs.context == 'true'
+        run: |
+          python -m compileall -q skills/context-management
+          python -m pytest -q skills/context-management/tests
+
+      - name: GitHub Agent Identity
+        if: steps.scope.outputs.identity == 'true'
+        run: |
+          python -m py_compile skills/github-agent-identity/scripts/gha
+          python -m unittest discover -s skills/github-agent-identity/tests -v
+
+      - name: T3 workflow
+        if: steps.scope.outputs.t3 == 'true'
+        run: |
+          node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-item-dispatcher.ts
+          node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
+
+      - name: Agentic SDLC
+        if: steps.scope.outputs.sdlc == 'true'
+        run: python skills/agentic-sdlc/evals/lint_skill.py
