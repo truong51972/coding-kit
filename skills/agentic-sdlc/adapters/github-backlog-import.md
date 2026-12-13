@@ -22,7 +22,7 @@ block if no properties are pending:
 ```
 
 Use actual enabled issue type and Project single-select Priority option names.
-References are same-repository issue numbers, not database IDs or PRs.
+References are same-repository issue numbers, not URLs, database IDs or PRs. Examples are illustrative; never apply them as actual dependencies.
 Blocked by means the current issue depends on the referenced issues; Blocking
 is the inverse. Parent issue is singular; Sub-issues is its inverse.
 Do not declare both directions redundantly. Declare only genuine relationships.
