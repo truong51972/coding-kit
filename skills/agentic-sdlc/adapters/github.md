@@ -59,4 +59,7 @@ an authorized user. Keep new items in Backlog until approved.
 
 ## Change linkage
 
+- Create new implementation PRs as drafts (`gh pr create --draft`); promote with `gh pr ready` after applicable local validation. Confirm required hosted checks on the current head before moving the issue to In Review. A skipped draft check is not evidence of validation.
+
+
 Link exactly one implementation issue through Development or a supported closing keyword in the PR description (`Closes #N`, or `Closes owner/repo#N` across repositories). Verify the actual closing relationship (e.g. `closingIssuesReferences`) and absence of competing active PRs, not just description text. `Refs #N` and ordinary mentions are not sufficient. Verify the PR targets the default branch and repository auto-close is enabled; do not retarget or change settings without authorization. Recheck after relevant PR updates. After merge, verify issue closure as completed and Projects status separately; prefer built-in closed-item automation. For recovery, native Blocked by relationships must target issues closed as completed, not other closure reasons.
