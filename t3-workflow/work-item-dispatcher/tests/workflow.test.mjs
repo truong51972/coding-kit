@@ -3,9 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { isAbsolute } from "node:path";
+import { fileURLToPath } from "node:url";
+import { randomUUID } from "node:crypto";
 
-const source = readFileSync(new URL("../implement-work-item.ts", import.meta.url), "utf8")
-  .replace(/^import .*;\n/gm, "");
+const source = readFileSync(new URL("../work-item-dispatcher.ts", import.meta.url), "utf8")
+  .replace(/^import .*;\n/gm, "").replace("import.meta.url", '"file:///mock-workflows/work-item-dispatcher.ts"');
 const op = f => (function* () { return yield f; })();
 async function run(gen) {
   let next = gen.next();
@@ -19,7 +22,9 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
-  let projectPages = [[{id:"project1",workspaceRoot:project,archivedAt:null,deletedAt:null}]];
+  const registryFile = "/mock-workflows/work-item-dispatcher-registered-projects.json";
+  let registryData = {projects:[project]};
+  const tempFiles = new Map();
   const configs = new Map([[project, {version:1,enabled:true}]]);
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
@@ -41,7 +46,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   });
   const threads = new Map(), sent = [], issueCommentRows = new Map(), prRows = new Map();
   let loseSend = false, hideSend = false, questionAtSend = false;
-  const mockEnv = {T3_DISPATCH_MCP_ENDPOINT:"http://localhost:3773/mcp", T3_DISPATCH_MCP_AUTHORIZATION:"Bearer mock"};
+  const mockEnv = {};
   const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
     pendingRequestCount:0,activeRunId:null,archived:false,settled:false,snoozed:false,
     pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[]});
@@ -93,35 +98,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const execute = async (file, args, opts) => {
     commands.push({ file, args });
     let value;
-    if (file === "t3" && args[0] === "acp-mcp-call") {
-      assert.equal(opts.env.T3_ACP_MCP_ENDPOINT,"http://localhost:3773/mcp");
-      assert.equal(opts.env.T3_ACP_MCP_AUTHORIZATION,"Bearer mock");
-      if (args[1] === "t3_project_list") {
-        const {cursor,limit}=JSON.parse(args[2]);
-        assert.equal(limit,100);
-        return {stdout:JSON.stringify({structuredContent:{projects:projectPages[cursor],nextCursor:cursor+1<projectPages.length?cursor+1:null}})};
-      }
-      assert.equal(args[1],"t3_thread_send");
-      const {threadId,message,mode}=JSON.parse(args[2]);
-      assert.ok(["auto","queue"].includes(mode));
-      const thread=threads.get(threadId);
-      if(!thread) throw Error("Missing thread");
-      if(questionAtSend) {
-        questionAtSend=false; thread.pendingRequestCount=1;
-        assert.equal(mode,"auto");
-        return {stdout:JSON.stringify({isError:true,structuredContent:{
-          code:"thread_not_sendable",
-          message:"Nothing was sent: thread "+threadId+" is waiting on a question, and a message cannot reach it."
-        }})};
-      }
-      const delivery=mode==="queue"||thread.status==="queued"||thread.status==="starting"||thread.status==="preparing"
-        ?"queued":thread.status==="running"?"steered":"started";
-      sent.push({id:threadId,message,mode,delivery});
-      if(!hideSend) thread.messages.push({role:"user",text:message});
-      if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
-      value={structuredContent:{threadId,messageId:"message"+sent.length,delivery,...(delivery==="steered"?{read:false}:{})}};
-    } else if (file === "t3") {
-      assert.equal(opts.env.T3_DISPATCH_MCP_AUTHORIZATION,undefined);
+    if (file === "t3") {
+      assert.equal(args[0],"thread");
       const action=args[1];
       assert.equal(args.at(-1),"--json");
       if(action==="list") {
@@ -142,7 +120,19 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         if(!thread) throw Error("Missing thread");
         value={thread,messages:args.includes("50")?thread.messages:[],error:null};
       } else if(action==="send") {
-        throw Error("Unsafe CLI thread send must never be used");
+        const [,,threadId,message] = args;
+        const thread=threads.get(threadId);
+        if(!thread) throw Error("Missing thread");
+        if(questionAtSend) {questionAtSend=false;thread.pendingRequestCount=1;}
+        if(thread.pendingRequestCount) {
+          value={threadId,requestId:"question",delivery:"answered"};
+        } else {
+          const delivery=["running","queued","starting","preparing"].includes(thread.status)?"queued":"started";
+          sent.push({id:threadId,message,delivery});
+          if(!hideSend) thread.messages.push({role:"user",text:message});
+          if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
+          value={threadId,messageId:"message"+sent.length,delivery};
+        }
       }
     } else if (file === "git") {
       if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
@@ -232,19 +222,24 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   };
   const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
+    URL, fileURLToPath, isAbsolute, randomUUID,
+    writeFile: async (p,v) => {tempFiles.set(p,v);},
+    rename: async (p,to) => {assert.equal(to,registryFile);registryData=JSON.parse(tempFiles.get(p));tempFiles.delete(p);},
+    unlink: async p => {tempFiles.delete(p);},
     lstat: async p => {
+      if(p===registryFile && registryData!==undefined) return {isFile:()=>true,size:100};
       if (!configs.has(p.replace(/\/t3-workflow\.json$/,""))) throw Object.assign(Error("missing"),{code:"ENOENT"});
       return {isFile:()=>true,size:100};
     },
-    readFile: async p => JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
+    readFile: async p => JSON.stringify(p===registryFile ? registryData : configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,journal,configs,setProjectPages: pages=>{projectPages=pages;},
+  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,journal,configs,setRegistry: value=>{registryData=value;}, registry:()=>registryData,
     onItemRead: hook => { readHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: () => { failComments = true; }, failList: () => { failList = true; },
     state: number=>data.get("work-item-dispatch/v2/test/repo/"+number),
-    tick:id=>run(dispatcher.body({}, {id})),
+    tick:(id,input={})=>run(dispatcher.body(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
       rows.push({id,user:{id:author,type},body:"untrusted text",created_at:new Date(Date.now()+1000).toISOString()});
@@ -253,7 +248,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     prRows,
     loseSend: hidden=>{loseSend=true;hideSend=!!hidden;},
     questionAtSend: ()=>{questionAtSend=true;},
-    disableTransport: ()=>{delete mockEnv.T3_DISPATCH_MCP_AUTHORIZATION;},
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
     setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
     setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents, depMap,
@@ -269,10 +263,10 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
 const completed = id => ({ id, state: "CLOSED", stateReason: "COMPLETED" });
 const open = id => ({ id, state: "OPEN", stateReason: null });
 
-test("v2 only registers the dispatcher, native launch has no structured result",async()=>{
+test("v3 only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,2);
+  assert.equal(s.dispatcher.opts.version,3);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -329,21 +323,35 @@ test("legacy history pagination preserves an unresolved old run",async()=>{
   await s.tick("first");
   assert.equal(s.started.length,0);
 });
-test("explicit question-race refusal falls back to native queue without answering",async()=>{
+test("native CLI question race retains recovery marker and does not advance cursor",async()=>{
   const s=setup();await s.tick("first");s.addComment(10);s.questionAtSend();
-  await s.tick("second");
-  assert.equal(s.threads.get("thread1").pendingRequestCount,1);
-  assert.equal(s.sent.length,1);
-  assert.equal(s.sent[0].mode,"queue");
-  assert.equal(s.state(42).cursor,10);
-  assert.equal(s.commands.filter(c=>c.file==="t3"&&c.args[0]==="thread"&&c.args[1]==="send").length,0);
-});
-test("missing MCP transport leaves the event and mapping unreserved",async()=>{
-  const s=setup();await s.tick("first");s.addComment(10);s.disableTransport();
   const result=await s.tick("second");
-  assert.equal(result[0].error,"project-discovery-transport-required");
-  assert.equal(s.sent.length,0);
-  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.match(result[0].error,/Thread coordination failed/);
+  assert.equal(s.state(42).cursor,0);
+  assert.ok(s.state(42).pendingDelivery);
+  assert.match(s.journal.get("route-test/repo-42").reason,/answered a pending question/);
+  const recovered=await s.tick("third");
+  assert.equal(recovered[0].error,"delivery-recovery-required");
+});
+test("missing or empty registry reports registration instructions without dispatch",async()=>{
+  const s=setup();s.setRegistry(undefined);
+  const result=await s.tick("first");
+  assert.equal(result[0].error,"No registered projects");
+  assert.match(result[0].help,/addProject/);
+  assert.equal(s.started.length,0);
+});
+test("register and unregister are idempotent and do not claim work",async()=>{
+  const s=setup();s.setRegistry(undefined);
+  const add=await s.tick("add",{addProject:"/mock"});
+  assert.equal(add[0].event,"project-registered");
+  assert.deepEqual(s.registry(),{projects:["/mock"]});
+  assert.equal((await s.tick("again",{addProject:"/mock"}))[0].changed,false);
+  assert.equal(s.started.length,0);
+  await s.tick("scan");
+  assert.equal(s.started.length,1);
+  await s.tick("remove",{removeProject:"/mock"});
+  assert.deepEqual(s.registry(),{projects:[]});
+  assert.equal(s.state(42).threadId,"thread1");
 });
 test("closed dependency resumes same native thread and same blocker set does not loop",async()=>{
   const s=setup();await s.tick("first");
@@ -361,7 +369,7 @@ test("closed dependency resumes same native thread and same blocker set does not
   assert.equal(s.sent.length,2);
   assert.equal(s.started.length,1);
 });
-test("trusted human comments steer once; baseline, bot and untrusted authors excluded",async()=>{
+test("trusted human comments queue once; baseline, bot and untrusted authors excluded",async()=>{
   const s=setup();s.addComment(10);
   await s.tick("first");
   s.addComment(11,10101,"Bot");s.addComment(12,999);
@@ -369,9 +377,9 @@ test("trusted human comments steer once; baseline, bot and untrusted authors exc
   s.threads.get("thread1").status="running";
   const result=await s.tick("feedback");
   assert.equal(result[0].event,"comments");
-  assert.equal(s.sent[0].mode,"auto");
-  assert.equal(s.sent[0].delivery,"steered");
+  assert.equal(s.sent[0].delivery,"queued");
   assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.match(s.sent[0].message, /^<workflow-message source="work-item-dispatcher" event-id="comments-14" event-type="issue-comment">/);
   assert.match(s.sent[0].message,/#issuecomment-13/);
   assert.doesNotMatch(s.sent[0].message,/#issuecomment-(10|11|12|14)/);
   assert.equal(s.state(42).cursor,14);
@@ -387,7 +395,6 @@ test("native PR watcher stays active when issue feedback starts the same complet
   const result=await s.tick("watch-feedback");
   assert.equal(result[0].event,"comments");
   assert.equal(s.sent[0].id,"thread1");
-  assert.equal(s.sent[0].mode,"auto");
   assert.equal(s.sent[0].delivery,"started");
   assert.equal(s.state(42).cursor,10);
   assert.equal(t.pullRequests[0].watching,true);
@@ -395,12 +402,11 @@ test("native PR watcher stays active when issue feedback starts the same complet
   await assert.rejects(s.tick("watch-again"),/No actionable/);
   assert.equal(s.sent.length,1);
 });
-test("auto delivery accepts a queued acknowledgement while a turn is starting",async()=>{
+test("native delivery accepts a queued acknowledgement while a turn is starting",async()=>{
   const s=setup();await s.tick("first");
   s.threads.get("thread1").status="starting";s.addComment(10);
   const result=await s.tick("starting-feedback");
   assert.equal(result[0].event,"comments");
-  assert.equal(s.sent[0].mode,"auto");
   assert.equal(s.sent[0].delivery,"queued");
   assert.equal(s.state(42).cursor,10);
   assert.equal(s.state(42).pendingDelivery,undefined);
@@ -423,7 +429,6 @@ test("owner-viewer PR fallback routes trusted human general, inline and submitte
   ]);
   const result=await s.tick("pr-feedback");
   assert.equal(result[0].event,"pr-feedback");
-  assert.equal(s.sent[0].mode,"auto");
   assert.equal(s.sent[0].delivery,"started");
   assert.match(s.sent[0].message,/#issuecomment-101/);
   assert.match(s.sent[0].message,/#discussion_r102/);
@@ -781,7 +786,6 @@ test("late resume drift clears only its pending delivery and retains native thre
 test("operation journal reports sanitized comments, discovery, claim and start errors",async()=>{
   for(const [fail,expected,reserved] of [
     ["failComments","Dispatch issue comments: gh command failed (permission denied)",false],
-    ["failList","Dispatch thread discovery: t3 command failed (permission denied)",false],
     ["failMutation","Dispatch board claim: gh command failed",true],
     ["loseStart","Dispatch native thread start: t3 command failed",true],
   ]) {
@@ -796,15 +800,12 @@ test("operation journal reports sanitized comments, discovery, claim and start e
   }
 });
 
-test("native project registry pages, opt-in, archived projects and no arbitrary folder discovery", async()=>{
+test("explicit registry respects opt-in and does not scan arbitrary folders", async()=>{
   const s=setup();
   s.configs.set("/second",{version:1,enabled:true,maxWip:1});
   s.configs.set("/disabled",{version:1,enabled:false});
-  s.configs.set("/archived",{version:1,enabled:true});
-  s.setProjectPages([
-    [{id:"one",workspaceRoot:"/mock"},{id:"disabled",workspaceRoot:"/disabled"},{id:"missing",workspaceRoot:"/missing"}],
-    [{id:"two",workspaceRoot:"/second"},{id:"archived",workspaceRoot:"/archived",archivedAt:"now"}]
-  ]);
+  s.configs.set("/unregistered",{version:1,enabled:true});
+  s.setRegistry({projects:["/mock","/disabled","/second"]});
   const rows=await s.api.registry();
   assert.deepEqual(Array.from(rows,x=>x.registration.repo),["test/repo","test/second"]);
   assert.equal(rows[1].registration.policy.maxWip,1);
@@ -825,7 +826,7 @@ test("strict policy validation and hot reload of repository WIP",async()=>{
 test("duplicate registered repository does not dispatch",async()=>{
   const s=setup();
   s.configs.set("/duplicate",{version:1,enabled:true});
-  s.setProjectPages([[{id:"one",workspaceRoot:"/mock"},{id:"dup",workspaceRoot:"/duplicate"}]]);
+  s.setRegistry({projects:["/mock","/duplicate"]});
   const result=await s.tick("duplicate");
   assert.ok(result.every(x=>x.error==="Duplicate repository registration"));
   assert.equal(s.started.length,0);
@@ -833,7 +834,7 @@ test("duplicate registered repository does not dispatch",async()=>{
 test("invalid configuration isolates the project and never claims uncertain global capacity",async()=>{
   const s=setup();
   s.configs.set("/second",{version:1,enabled:true,maxWip:0});
-  s.setProjectPages([[{id:"one",workspaceRoot:"/mock"},{id:"two",workspaceRoot:"/second"}]]);
+  s.setRegistry({projects:["/mock","/second"]});
   const result=await s.tick("invalid");
   assert.ok(result.some(x=>x.error==="Invalid or unreadable T3 project configuration"));
   assert.equal(s.started.length,0);
@@ -850,4 +851,26 @@ test("host identity is discovered from native gh and not tied to a fixture accou
   await s.tick("feedback");
   assert.match(s.sent[0].message,/#issuecomment-11/);
   assert.doesNotMatch(s.sent[0].message,/#issuecomment-10/);
+});
+
+test("native project lookup failure blocks new claims",async()=>{
+  const s=setup();s.failList();
+  const result=await s.tick("discovery-failure");
+  assert.equal(result[0].error,"Invalid or unreadable T3 project configuration");
+  assert.equal(s.started.length,0);
+  assert.equal(s.state(42),undefined);
+});
+test("malformed registry and conflicting registration requests fail closed",async()=>{
+  const s=setup();s.setRegistry({projects:["relative"]});
+  assert.equal((await s.tick("bad"))[0].error,"Invalid or unreadable project registry");
+  assert.ok((await s.tick("both",{addProject:"/mock",removeProject:"/mock"}))[0].error);
+  assert.equal(s.started.length,0);
+});
+test("legacy V2 event marker is still recoverable",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(true);
+  await s.tick("feedback");
+  const state=s.state(42);
+  s.threads.get("thread1").messages.push({role:"user",text:"[dispatcher-event:"+state.pendingDelivery.key+"]\nlegacy event"});
+  assert.equal((await s.tick("recover"))[0].event,"delivery-recovered");
+  assert.equal(s.state(42).cursor,10);
 });

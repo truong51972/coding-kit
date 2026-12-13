@@ -23,6 +23,6 @@ jobs:
         with:
           node-version: "22"
       - name: Parse workflow
-        run: node --experimental-strip-types --check t3-workflow/implement-work-item/implement-work-item.ts
-      - name: Run T3 v0.1.15 contract and regression tests
-        run: node --test t3-workflow/implement-work-item/tests/workflow.test.mjs
+        run: node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-item-dispatcher.ts
+      - name: Run T3 v0.1.16 contract and regression tests
+        run: node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
