@@ -6,7 +6,7 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-codex",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
           "timeout": 3,
           "matcher": "startup|resume|compact|fork"
         }
@@ -14,28 +14,28 @@
       "subagentStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-codex",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host codex-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host codex-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
           "timeout": 3
         }
       ],
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host codex-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
           "timeout": 3
         }
       ]
@@ -46,7 +46,7 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-codex",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
           "timeout": 3,
           "matcher": "startup|resume|compact|fork"
         }
@@ -54,28 +54,28 @@
       "subagentStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-codex",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
           "timeout": 3
         }
       ],
       "preCompact": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
           "timeout": 3,
           "matcher": "manual|auto"
         }
@@ -83,14 +83,14 @@
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
           "timeout": 3
         }
       ],
       "postToolUseFailure": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host claude-reflect",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
           "timeout": 3
         }
       ]
@@ -101,35 +101,35 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host opencode'",
+          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
           "timeout": 3
         }
       ],
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host opencode'",
+          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host opencode'",
+          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
           "timeout": 3
         }
       ],
       "postToolUseFailure": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host opencode'",
+          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host opencode'",
+          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
           "timeout": 3
         }
       ]
@@ -140,28 +140,28 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host agy",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
           "timeout": 3
         }
       ],
       "preModelInvocation": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host agy",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host agy",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/hooks/context_provider.py\" --host agy",
+          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
           "timeout": 3
         }
       ]
