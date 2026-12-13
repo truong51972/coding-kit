@@ -73,7 +73,7 @@ const knownJournalErrors = new Set([
   "Thread title already exists", "Invalid thread list", "Missing native thread ID",
   "Invalid comment pagination", "Invalid comment ID", "Unexpected native thread response",
   "Native message request failed", "Native message acknowledgement missing",
-  "Native message deferred after reservation", "Native CLI answered a pending question; manual recovery required"
+  "Native CLI answered a pending question; manual recovery required"
 ]);
 function journalReason(error) {
   return knownJournalErrors.has(error?.message) ? error.message : safeReason(error);
@@ -967,9 +967,13 @@ function deliver(reg,state,event,claimItem = null) {
       }
       yield* io(() => setInProgress(reg,claimItem.itemId), "Resume board claim");
     }
+    const sendable = (yield* io(() => readThread(reg,state.threadId), "Final delivery thread check")).thread;
+    if (!canSend(sendable)) {
+      if (claimItem) return "delivery-recovery-required"; // Board claim already happened.
+      yield* cell.set(state); // No send or board write occurred; safely release the reservation.
+      return "waiting";
+    }
     yield* io(async () => {
-      const latest = (await readThread(reg,state.threadId)).thread;
-      if (!canSend(latest)) throw new Error("Native message deferred after reservation");
       const sent = await sendMessage(reg,state.threadId,formatWorkflowMessage(event));
       if (sent.delivery === "answered") throw new Error("Native CLI answered a pending question; manual recovery required");
       if (sent.threadId !== state.threadId || !sent.messageId || !["started","queued"].includes(sent.delivery))

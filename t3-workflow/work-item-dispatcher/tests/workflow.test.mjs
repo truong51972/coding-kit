@@ -786,7 +786,6 @@ test("late resume drift clears only its pending delivery and retains native thre
 test("operation journal reports sanitized comments, discovery, claim and start errors",async()=>{
   for(const [fail,expected,reserved] of [
     ["failComments","Dispatch issue comments: gh command failed (permission denied)",false],
-    ["failList","Dispatch thread discovery: t3 command failed (permission denied)",false],
     ["failMutation","Dispatch board claim: gh command failed",true],
     ["loseStart","Dispatch native thread start: t3 command failed",true],
   ]) {
@@ -852,4 +851,26 @@ test("host identity is discovered from native gh and not tied to a fixture accou
   await s.tick("feedback");
   assert.match(s.sent[0].message,/#issuecomment-11/);
   assert.doesNotMatch(s.sent[0].message,/#issuecomment-10/);
+});
+
+test("native project lookup failure blocks new claims",async()=>{
+  const s=setup();s.failList();
+  const result=await s.tick("discovery-failure");
+  assert.equal(result[0].error,"Invalid or unreadable T3 project configuration");
+  assert.equal(s.started.length,0);
+  assert.equal(s.state(42),undefined);
+});
+test("malformed registry and conflicting registration requests fail closed",async()=>{
+  const s=setup();s.setRegistry({projects:["relative"]});
+  assert.equal((await s.tick("bad"))[0].error,"Invalid or unreadable project registry");
+  assert.ok((await s.tick("both",{addProject:"/mock",removeProject:"/mock"}))[0].error);
+  assert.equal(s.started.length,0);
+});
+test("legacy V2 event marker is still recoverable",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(true);
+  await s.tick("feedback");
+  const state=s.state(42);
+  s.threads.get("thread1").messages.push({role:"user",text:"[dispatcher-event:"+state.pendingDelivery.key+"]\nlegacy event"});
+  assert.equal((await s.tick("recover"))[0].event,"delivery-recovered");
+  assert.equal(s.state(42).cursor,10);
 });
