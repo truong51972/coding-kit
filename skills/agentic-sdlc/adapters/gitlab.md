@@ -25,6 +25,10 @@ and automation. Do not assume GitLab.com and Self-Managed have equal features.
   labels as the lifecycle authority; verify mutually exclusive state labels.
   Do not establish a second independent lifecycle or create labels/statuses
   without authorization. Open/closed alone does not distinguish execution stages.
+- Synchronize lifecycle status/labels when authorized and supported. A missing
+  status mapping, board or status-write permission alone is not an execution
+  blocker; report actual state or unknown and continue independently authorized
+  work subject to explicit project gates and actual ownership/dependencies.
 - Resolve the actual board configuration: lists may represent labels, statuses,
   assignees, milestones or iterations. A card position or generic open list
   alone does not prove approval or exclusive ownership.
