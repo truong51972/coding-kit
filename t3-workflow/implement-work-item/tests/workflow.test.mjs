@@ -15,10 +15,10 @@ async function run(gen) {
   }
   return next.value;
 }
-function setup() {
+function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
-  const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[125521466],propertyAuthors:["truong51972"]} };
+  const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
   let projectPages = [[{id:"project1",workspaceRoot:project,archivedAt:null,deletedAt:null}]];
   const configs = new Map([[project, {version:1,enabled:true}]]);
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
@@ -29,7 +29,7 @@ function setup() {
   let readHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false;
   const issue = number => ({
     id: "issue" + number, number, state: "OPEN", body: bodies.get(number) ?? "",
-    author: { login: authors.get(number) ?? "truong51972" }, editor: editors.has(number) ? { login: editors.get(number) } : null,
+    author: { login: authors.get(number) ?? actor.login }, editor: editors.has(number) ? { login: editors.get(number) } : null,
     lastEditedAt: editors.has(number) ? "now" : null, repository: { nameWithOwner: repo },
     subIssues: { totalCount: [...parents.values()].filter(id => id === "issue" + number).length },
     issueType: types.get(number) ?? null, parent: parents.has(number) ? { id: parents.get(number) } : null,
@@ -148,7 +148,7 @@ function setup() {
       if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
       else if (args[0] === "remote") value = opts.cwd === "/second" ? "https://github.com/test/second.git" : "https://github.com/test/repo.git";
     } else if (args[0] === "repo") value = { nameWithOwner: args[2], defaultBranchRef: { name: "main" } };
-    else if (args[0] === "api" && args[1] === "user") value = {id:125521466,login:"truong51972",type:"User"};
+    else if (args[0] === "api" && args[1] === "user") value = actor;
     else if (args[0] === "api" && args[1] === "graphql") {
       const query = args.find(x => x.startsWith("query="));
       const pageInfo = { hasNextPage: false, endCursor: null };
@@ -245,7 +245,7 @@ function setup() {
     failComments: () => { failComments = true; }, failList: () => { failList = true; },
     state: number=>data.get("work-item-dispatch/v2/test/repo/"+number),
     tick:id=>run(dispatcher.body({}, {id})),
-    addComment:(id,author=125521466,type="User",number=n)=> {
+    addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
       rows.push({id,user:{id:author,type},body:"untrusted text",created_at:new Date(Date.now()+1000).toISOString()});
       issueCommentRows.set(number,rows);
@@ -364,7 +364,7 @@ test("closed dependency resumes same native thread and same blocker set does not
 test("trusted human comments steer once; baseline, bot and untrusted authors excluded",async()=>{
   const s=setup();s.addComment(10);
   await s.tick("first");
-  s.addComment(11,125521466,"Bot");s.addComment(12,999);
+  s.addComment(11,10101,"Bot");s.addComment(12,999);
   s.addComment(13);s.addComment(14,999,"Bot");
   s.threads.get("thread1").status="running";
   const result=await s.tick("feedback");
@@ -409,8 +409,8 @@ test("owner-viewer PR fallback routes trusted human general, inline and submitte
   const s=setup();await s.tick("first");
   const t=s.threads.get("thread1"), created=new Date(Date.now()+1000).toISOString();
   t.pullRequests=[{repository:s.repo,number:99,url:"https://github.com/test/repo/pull/99",watching:true,state:"open"}];
-  const human={id:125521466,type:"User"};
-  s.addComment(101,125521466,"User",99);
+  const human={id:10101,type:"User"};
+  s.addComment(101,10101,"User",99);
   // GitHub timestamps are second precision; use the launch second or later.
   const general=s.prRows; // inline and reviews are independent streams.
   general.set("repos/test/repo/pulls/99/comments",[
@@ -837,4 +837,17 @@ test("invalid configuration isolates the project and never claims uncertain glob
   const result=await s.tick("invalid");
   assert.ok(result.some(x=>x.error==="Invalid or unreadable T3 project configuration"));
   assert.equal(s.started.length,0);
+});
+
+test("host identity is discovered from native gh and not tied to a fixture account",async()=>{
+  const s=setup({id:20202,login:"another-fixture-owner",type:"User"});
+  const rows=await s.api.registry();
+  assert.deepEqual(Array.from(rows[0].registration.trust.commentAuthorIds),[20202]);
+  assert.deepEqual(Array.from(rows[0].registration.trust.propertyAuthors),["another-fixture-owner"]);
+  await s.tick("first");
+  s.addComment(10,10101);
+  s.addComment(11,20202);
+  await s.tick("feedback");
+  assert.match(s.sent[0].message,/#issuecomment-11/);
+  assert.doesNotMatch(s.sent[0].message,/#issuecomment-10/);
 });
