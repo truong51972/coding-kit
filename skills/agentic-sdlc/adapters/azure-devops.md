@@ -34,6 +34,10 @@ permissions and repository policies. Services and Server capabilities may differ
   In review, and how it records Blocked. Use existing approved mappings
   (including custom fields/columns when appropriate). Do not guess a default
   six-state mapping or change the process/board configuration to make one.
+- Synchronize State/board mapping when authorized and supported. Tracking-only
+  mapping, team board access or state-write failures do not independently stop
+  authorized execution or delivery. Report actual state or unknown, and honor
+  explicit project gates and actual ownership/dependencies.
 - Use enabled Priority and applicable native fields, including required Area
   Path and Iteration Path, without inventing a sprint or changing team scope.
   Use Description for Objective, Scope and Expected; put acceptance criteria
@@ -61,8 +65,9 @@ A Related link is not a dependency. Verify relationship direction, native
 read-back and supported hierarchy; do not duplicate inverse links.
 For dependency-driven recovery, verify at least one predecessor, successful
 completion of every predecessor (not removal or cancellation), actual
-resolution and ownership. If required structured links or lifecycle mapping
+resolution and ownership. If required structured links or eligibility mapping
 are unavailable, report manual recovery and do not dispatch automatically.
+Directly authorized execution follows actual prerequisites, not board state alone.
 
 ## Change linkage and completion
 
