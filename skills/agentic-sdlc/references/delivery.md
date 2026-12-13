@@ -1,17 +1,22 @@
 # Delivery and completion
 
-Use for authorized acceptance, approval, merge, release, deployment, verification or issue completion. Do not infer authority to merge, deploy or close from implementation or review authorization.
+Use for authorized acceptance, approval, merge, release, deployment, verification
+or work-item completion. Do not infer authority from implementation or review.
 
 ## Definition of Done
 
-Follow repository-defined delivery policy. Before marking a work item complete, verify all applicable acceptance criteria, required checks and approvals, merge and release/deployment/runtime verification, and completion of required children. Distinguish PR-head, merged, deployed and operator-validated evidence. Do not bypass required checks or claim unavailable verification.
+Follow project-defined delivery policy. Before marking a work item complete,
+verify all applicable acceptance criteria, required checks and approvals,
+merge and release/deployment/runtime verification, and completion of required
+children. Distinguish change-head, merged, deployed and operator-validated
+evidence. Do not bypass required checks or claim unavailable verification.
 
 ## Deliver and reconcile
 
-- Resolve the authoritative issue, intended PR/head and project item, required gates, current ownership and applicable permissions. Confirm the scope of authorization before performing a delivery mutation.
-- Preserve traceability among issues, PRs, commits, releases and validation evidence. Verify native closing linkage when applicable; use automatic closure only if repository policy permits and remaining acceptance does not require later verification.
-- Execute only the authorized delivery steps in repository-defined order. Verify actual merge/release/deployment state rather than treating a request or job start as success.
-- Update acceptance checklists only with verified evidence, preserving wording and concurrent changes. Keep incomplete work open; do not mark a parent complete until required children are complete.
-- Only when all applicable requirements are met, close the issue as authorized and set or verify the mapped Done status. Re-read issue, PR and project status. If a transition fails, report the actual state and remaining action; do not silently advance it.
-- Investigate verified regressions and deployment failures; report actionable findings and check existing issues. If creation/refinement is authorized, use [backlog.md](backlog.md) (Bug where applicable). Otherwise propose the backlog without mutation.
+- Resolve the authoritative work item, intended change request/head and planning view, required gates, current ownership and applicable permissions. Confirm authorization scope before mutations.
+- Preserve traceability among work items, change requests, commits, releases and validation evidence. Verify completion linkage when applicable; use automatic completion only if policy permits and no later acceptance remains.
+- Execute only authorized delivery steps in project-defined order. Verify actual merge/release/deployment state rather than treating a request or job start as success.
+- Update acceptance checklists only with verified evidence, preserving wording and concurrent changes. Keep incomplete work open; do not mark parents complete until required children are complete.
+- Only when all applicable requirements are met, complete the work item as authorized and set or verify mapped Done state. Re-read work item, change request and lifecycle state. If a transition fails, report actual state and remaining action.
+- Investigate verified regressions and deployment failures; report actionable findings and check existing work items. If creation/refinement is authorized, use [backlog.md](backlog.md) (defect type where applicable). Otherwise propose backlog without mutation.
 - If further implementation or genuine blocker management is authorized, use [implementation.md](implementation.md). Keep review-ready and delivered states distinct.
