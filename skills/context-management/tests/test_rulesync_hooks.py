@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import os
+import shlex
 import shutil
 import subprocess
 from pathlib import Path
@@ -50,7 +52,8 @@ def test_canonical_contract(target, reflect_host, events):
         assert len(handlers) == 1
         handler = handlers[0]
         host = "claude-codex" if event in {"sessionStart", "subagentStart"} else reflect_host
-        assert handler["command"].endswith(f'/scripts/context_provider.py" --host {host}')
+        assert f'--host {host};' in handler["command"]
+        assert 'scope=project;' in handler["command"]
         assert handler["timeout"] == 3
     assert actual["sessionStart"][0]["matcher"] == "startup|resume|compact|fork"
     if target == "claudecode":
@@ -149,3 +152,112 @@ def test_new_target_generation(tmp_path, target, relative):
     generate()
     assert path.read_text() == first
     generate("--check")
+
+
+def _hook_command(target, event="stop"):
+    return read(PROFILE / "hooks.jsonc")[target]["hooks"][event][0]["command"]
+
+
+def _provider(base, label, code=0):
+    path = base / "skills/context-management/scripts/context_provider.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "import sys\n"
+        f"print({label!r} + ':' + sys.argv[-1] + ':' + sys.stdin.read())\n"
+        f"sys.exit({code})\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def _run_command(command, cwd, env):
+    return subprocess.run(
+        shlex.split(command), cwd=cwd, env=env, input="payload", text=True,
+        capture_output=True, timeout=5,
+    )
+
+
+@pytest.mark.skipif(not shutil.which("git") or not shutil.which("sh") or not shutil.which("python3"),
+                    reason="POSIX shell, git and python3 required")
+@pytest.mark.parametrize("target,host", [
+    ("codexcli", "codex-reflect"), ("claudecode", "claude-reflect"),
+    ("opencode", "opencode"), ("antigravity-cli", "agy"),
+])
+def test_command_resolves_current_worktree_then_agent_home_then_global(tmp_path, target, host):
+    repo = tmp_path / "main repo"
+    worktree = tmp_path / "linked worktree"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    subprocess.run(
+        ["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+         "commit", "--allow-empty", "-qm", "init"], cwd=repo, check=True,
+    )
+    subprocess.run(["git", "worktree", "add", "-q", "--detach", str(worktree)],
+                   cwd=repo, check=True)
+    nested = worktree / ".agents"
+    nested.mkdir()
+    home = tmp_path / "home space"
+    custom = tmp_path / "custom agents"
+    env = {**os.environ, "HOME": str(home), "AGENTS_HOME": str(custom)}
+    _provider(repo / ".agents", "main")
+    local = _provider(nested, "worktree")
+    override = _provider(custom, "custom")
+    fallback = _provider(home / ".agents", "global")
+    command = _hook_command(target)
+
+    def expect(label):
+        result = _run_command(command, nested, env)
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == f"{label}:{host}:payload"
+
+    expect("worktree")
+    local.unlink()
+    expect("custom")
+    override.unlink()
+    expect("global")
+    fallback.unlink()
+    missing = _run_command(command, nested, env)
+    assert (missing.returncode, missing.stdout, missing.stderr) == (0, "", "")
+
+
+@pytest.mark.skipif(not shutil.which("git") or not shutil.which("sh") or not shutil.which("python3"),
+                    reason="POSIX shell, git and python3 required")
+def test_global_scope_never_executes_repository_provider(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
+    _provider(repo / ".agents", "untrusted")
+    home = tmp_path / "home"
+    _provider(home / ".agents", "global")
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("AGENTS_HOME", None)
+    command = _hook_command("codexcli").replace("scope=project;", "scope=global;", 1)
+    result = _run_command(command, repo, env)
+    assert result.returncode == 0
+    assert result.stdout.strip() == "global:codex-reflect:payload"
+
+
+@pytest.mark.skipif(not shutil.which("sh") or not shutil.which("python3"),
+                    reason="POSIX shell and python3 required")
+def test_opencode_continuation_exit_code_is_preserved(tmp_path):
+    home = tmp_path / "home"
+    _provider(home / ".agents", "reflect", code=2)
+    env = {**os.environ, "HOME": str(home)}
+    env.pop("AGENTS_HOME", None)
+    command = _hook_command("opencode")
+    result = _run_command(command, tmp_path, env)
+    assert result.returncode == 2
+    assert result.stdout.strip() == "reflect:opencode:payload"
+
+
+@pytest.mark.skipif(not shutil.which("sh"), reason="POSIX shell required")
+def test_missing_python_is_fail_open(tmp_path):
+    home = tmp_path / "home"
+    _provider(home / ".agents", "not executed")
+    env = {**os.environ, "HOME": str(home), "PATH": str(tmp_path / "empty")}
+    env.pop("AGENTS_HOME", None)
+    # Launch sh with its absolute path; the hook itself has no python3 in PATH.
+    args = shlex.split(_hook_command("codexcli"))
+    args[0] = shutil.which("sh")
+    result = subprocess.run(args, cwd=tmp_path, env=env, text=True, capture_output=True)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "", "")
