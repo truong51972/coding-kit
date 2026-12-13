@@ -13,10 +13,10 @@ evidence. Do not bypass required checks or claim unavailable verification.
 
 ## Deliver and reconcile
 
-- Resolve the authoritative work item, intended change request/head and planning view, required gates, current ownership and applicable permissions. Confirm authorization scope before mutations.
+- Resolve the authoritative work item, intended change request/head, required delivery gates, current ownership and applicable permissions. Discover the planning view when available; tracking-only access or mapping failures do not prevent otherwise authorized delivery unless explicit policy requires it. Confirm authorization scope before mutations.
 - Preserve traceability among work items, change requests, commits, releases and validation evidence. Verify completion linkage when applicable; use automatic completion only if policy permits and no later acceptance remains.
 - Execute only authorized delivery steps in project-defined order. Verify actual merge/release/deployment state rather than treating a request or job start as success.
 - Update acceptance checklists only with verified evidence, preserving wording and concurrent changes. Keep incomplete work open; do not mark parents complete until required children are complete.
-- Only when all applicable requirements are met, complete the work item as authorized and set or verify mapped Done state. Re-read work item, change request and lifecycle state. If a transition fails, report actual state and remaining action.
+- Only when all applicable requirements are met, complete the work item as authorized and synchronize the mapped Done state where supported. Verify actual closure/completion and lifecycle synchronization independently. If either operation is unavailable or fails, report delivery evidence, actual work-item state and pending tracking action separately. Never claim that the item is closed or Done without verification, and never repeat a successful delivery merely to repair tracking.
 - Investigate verified regressions and deployment failures; report actionable findings and check existing work items. If creation/refinement is authorized, use [backlog.md](backlog.md) (defect type where applicable). Otherwise propose backlog without mutation.
 - If further implementation or genuine blocker management is authorized, use [implementation.md](implementation.md). Keep review-ready and delivered states distinct.
