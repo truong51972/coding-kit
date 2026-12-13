@@ -38,7 +38,9 @@ const validNumber = n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
 const validRepo = r => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r);
 const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
 const get = option => Option.isNone(option) ? undefined : option.value;
-const io = fn => Effect.tryPromise({ try: fn, catch: () => new Error("External operation failed; inspect the run journal") });
+const io = (fn, operation = "External operation") => Effect.tryPromise({
+  try: fn, catch: error => new Error(operation + ": " + journalReason(error))
+});
 const entry = (repo, n) => store.entry(PREFIX + norm(repo) + "/" + n, Json);
 const repoPrefix = repo => PREFIX + norm(repo) + "/";
 const legacyEntry = (repo, n) => store.entry(LEGACY_PREFIX + norm(repo) + "/" + n, Json);
@@ -67,6 +69,16 @@ const knownSyncErrors = new Set([
   "Duplicate relationship or multiple parents", "Missing issue body",
   "Use final ### Backlog Properties with flat bullets"
 ]);
+// Keep the journal useful without exposing arbitrary external error text.
+const knownJournalErrors = new Set([
+  "In Progress transition not acknowledged", "In Progress transition not verified",
+  "Thread title already exists", "Invalid thread list", "Missing native thread ID",
+  "Invalid comment pagination", "Invalid comment ID", "Unexpected native thread response",
+  "Native queue request failed", "Native message acknowledgement missing"
+]);
+function journalReason(error) {
+  return knownJournalErrors.has(error?.message) ? error.message : safeReason(error);
+}
 function safeReason(error) {
   return error instanceof SyncError || knownSyncErrors.has(error?.message)
     ? error.message : "Unexpected operation failure";
@@ -673,16 +685,30 @@ function briefFor(reg, n) {
 function launchTitle(reg,n,runId) {
   return (reg.repo + " #" + n).slice(0,90) + " [dispatch:" + String(runId) + "]";
 }
+const skipPrefix = "skipped: ";
+const isPreflightSkip = value => typeof value === "string" && value.startsWith(skipPrefix);
+function recordPreflightSkip(out, reg, n, value) {
+  out.push({repository:reg.repo,issueNumber:n,skipped:value.slice(skipPrefix.length)});
+  // A newly observed WIP item may not be counted in the board snapshot.
+  return value === skipPrefix + "Work item changed (WIP)" ? 1 : 0;
+}
 async function preflight(reg, item) {
-  // Preserve the original fail-closed inverse relationship and dependency gate.
-  if (pendingProperties(reg, await projectItems(reg))) throw new Error("Pending board metadata");
-  const current = await readItem(reg,item.itemId);
+  // Expected eligibility drift is not an execution failure.
+  // External failures and malformed metadata remain errors.
+  if (pendingProperties(reg, await projectItems(reg))) return skipPrefix + "Pending board metadata";
+  let current;
+  try { current = await readItem(reg,item.itemId); }
+  catch (error) {
+    if (!(error instanceof SyncError) && error?.message === "Project item changed")
+      return skipPrefix + "Work item changed";
+    throw error;
+  }
   if (!candidate(reg,current) || current.content.number !== item.issueNumber ||
       norm(statusOf(current)) !== norm(item.status) || propertySection(current.content.body))
-    throw new Error("Work item changed");
+    return skipPrefix + (isWip(statusOf(current)) ? "Work item changed (WIP)" : "Work item changed");
   const deps = await dependencies(current.content.id);
   if (!eligibility(reg,current,deps) || fingerprint(deps) !== item.fingerprint)
-    throw new Error("Dependencies changed");
+    return skipPrefix + "Dependencies changed";
 }
 function launch(reg,item,tickId) {
   return Effect.gen(function* () {
@@ -706,37 +732,53 @@ function launch(reg,item,tickId) {
     const oldGuard = get(yield* legacyGuard(reg.repo,n).get);
     if (norm(item.status) === norm(CONFIG.blockedStatus) && oldGuard?.fingerprint === item.fingerprint)
       return "unchanged-blockers";
+    const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
+    if (initial) return initial;
+    // Baseline existing discussion; the first brief reads it in full.
+    const cursor = yield* io(async () => lastComment(await issueComments(reg,n)), "Dispatch issue comments");
     const prepared = yield* io(async () => {
-      await preflight(reg,item);
-      // Baseline existing discussion; the first brief reads it in full.
-      const cursor = lastComment(await issueComments(reg,n));
       const threads = await listThreads(reg);
       const title = launchTitle(reg,n,tickId);
-      if (!Array.isArray(threads) || threads.some(t => t.title === title)) throw new Error("Thread title already exists");
+      if (!Array.isArray(threads)) throw new Error("Invalid thread list");
+      if (threads.some(t => t.title === title)) throw new Error("Thread title already exists");
       return { title, cursor, at: Date.now() };
-    });
+    }, "Dispatch thread discovery");
     // Reserve BEFORE claim/launch. If the process dies after either side effect,
     // reconciliation looks up this exact title. Never blindly launch again.
     const reservation = { issueNumber:n, itemId:item.itemId, boardId:reg.boardId,
       title:prepared.title, cursor:prepared.cursor, launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
       fingerprint:item.fingerprint, phase:"launch-pending" };
     yield* cell.set(reservation);
+    const rechecked = yield* io(() => preflight(reg,item), "Dispatch pre-claim recheck");
+    if (rechecked) {
+      // No claim or launch attempted: release only this launch reservation.
+      const remaining = get(yield* cell.update(old => {
+        const prior = get(old);
+        return prior?.phase === "launch-pending" && prior.title === reservation.title &&
+          !prior.threadId ? undefined : prior;
+      }));
+      if (remaining) return "launch-recovery-required";
+      return rechecked;
+    }
+    // Once a mutation is attempted, keep the reservation on failure.
+    yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
     const threadId = yield* io(async () => {
-      await preflight(reg,item);
-      await setInProgress(reg,item.itemId);
       const launched = await native(reg, ["start",reg.project,briefFor(reg,n),
         "--worktree","origin/" + reg.baseBranch,"--title",reservation.title]);
       if (!validThreadId(launched.threadId)) throw new Error("Missing native thread ID");
       return launched.threadId;
-    });
+    }, "Dispatch native thread start");
     yield* cell.set({...reservation,phase:"linked",threadId});
     return "started";
   });
 }
 function recoverLaunch(reg,state) {
   return Effect.gen(function* () {
-    const threads = yield* io(() => listThreads(reg));
-    if (!Array.isArray(threads)) throw new Error("Invalid thread list");
+    const threads = yield* io(async () => {
+      const list = await listThreads(reg);
+      if (!Array.isArray(list)) throw new Error("Invalid thread list");
+      return list;
+    }, "Recover native thread");
     const matches = threads.filter(t => t.title === state.title && !t.parentThreadId && validThreadId(t.threadId));
     if (matches.length !== 1) return "launch-recovery-required";
     yield* entry(reg.repo,state.issueNumber).set({...state, phase:"linked",threadId:matches[0].threadId});
@@ -753,26 +795,45 @@ function deliver(reg,state,event,claimItem = null) {
     if (!transport) return "delivery-transport-required";
     // Recheck immediately before reserving; queue mode also protects the race
     // where the provider asks a question after this observation.
-    const latest = (yield* io(() => readThread(reg,state.threadId))).thread;
+    const latest = (yield* io(() => readThread(reg,state.threadId), "Delivery thread check")).thread;
     if (!canSend(latest)) return "waiting";
-    if (claimItem) yield* io(() => preflight(reg,claimItem));
+    if (claimItem) {
+      const initial = yield* io(() => preflight(reg,claimItem), "Resume preflight");
+      if (initial) return initial;
+    }
     const pending = {...state,pendingDelivery:{key:event.key,patch:event.patch}};
     // Persist before sending. Do not retry ambiguous queue acknowledgements.
     yield* cell.set(pending);
+    if (claimItem) {
+      const rechecked = yield* io(() => preflight(reg,claimItem), "Resume pre-claim recheck");
+      if (rechecked) {
+        // No claim or send attempted; retain the existing thread mapping.
+        const restored = get(yield* cell.update(old => {
+          const prior = get(old);
+          if (prior?.phase !== "linked" || prior.threadId !== state.threadId ||
+              prior.pendingDelivery?.key !== event.key) return prior;
+          const {pendingDelivery,...linked} = prior;
+          return linked;
+        }));
+        if (!restored || restored.threadId !== state.threadId || restored.pendingDelivery)
+          return "delivery-recovery-required";
+        return rechecked;
+      }
+      yield* io(() => setInProgress(reg,claimItem.itemId), "Resume board claim");
+    }
     yield* io(async () => {
-      if (claimItem) { await preflight(reg,claimItem); await setInProgress(reg,claimItem.itemId); }
       const sent = await queueMessage(reg,state.threadId,
         "[dispatcher-event:" + event.key + "]\n" + event.message,transport);
       if (sent.threadId !== state.threadId || !sent.messageId || !["started","queued","restarted"].includes(sent.delivery))
         throw new Error("Native message acknowledgement missing");
-    });
+    }, "Native event delivery");
     yield* cell.set({...state,...event.patch});
     return event.kind;
   });
 }
 function recoverDelivery(reg,state) {
   return Effect.gen(function* () {
-    const result = yield* io(() => readThread(reg,state.threadId,50));
+    const result = yield* io(() => readThread(reg,state.threadId,50), "Recover event delivery");
     const marker = "[dispatcher-event:" + state.pendingDelivery.key + "]";
     // Queued messages may not be in the transcript yet. No automatic replay
     // or cursor advancement without acknowledgement or visible user message.
@@ -795,11 +856,11 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (state.pendingDelivery) return yield* recoverDelivery(reg,state);
     // Keep the mapping on closure; a reopened Ready issue can reuse its thread.
     if (!item || item.id !== state.itemId) return "inactive";
-    item = yield* io(() => readItem(reg,state.itemId));
+    item = yield* io(() => readItem(reg,state.itemId), "Read tracked board item");
     if (!managedItem(reg,item) || item.content.number !== state.issueNumber) return "inactive";
     const status = statusOf(item);
     if (![CONFIG.readyStatus,CONFIG.blockedStatus,CONFIG.inProgressStatus,CONFIG.reviewStatus].map(norm).includes(norm(status))) return "inactive";
-    const t = (yield* io(() => readThread(reg,state.threadId))).thread;
+    const t = (yield* io(() => readThread(reg,state.threadId), "Read tracked thread")).thread;
     if (!canSend(t)) return "waiting";
     const now = yield* io(async () => Date.now());
     if (eligible && allowResume && norm(status) === norm(eligible.status) &&
@@ -808,7 +869,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
         patch:{fingerprint:eligible.fingerprint,lastReminderAt:now},
         message:"Work item was explicitly made Ready or its verified native blockers are resolved. Resume this same work item; re-read the issue, dependencies and existing PR before proceeding."},eligible);
     }
-    const batch = yield* io(async () => commentBatch(await issueComments(reg,state.issueNumber),state.cursor));
+    const batch = yield* io(async () => commentBatch(await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback");
     if (batch.trusted.length) {
       const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
       return yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
@@ -820,7 +881,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
       state = {...state,cursor:batch.cursor};
       yield* entry(reg.repo,state.issueNumber).set(state);
     }
-    const feedback = yield* io(() => prFeedback(reg,t,state));
+    const feedback = yield* io(() => prFeedback(reg,t,state), "Read PR feedback");
     if(feedback.length) {
       return yield* deliver(reg,state,{kind:"pr-feedback",key:"pr-feedback-"+tickId,
         patch:{prSeen:[...(state.prSeen??[]),...feedback.map(e=>e.key)],lastReminderAt:now},
@@ -856,11 +917,11 @@ workflow(DISPATCHER, {
   for (const e of registered) {
     if (e.error) { out.push({error:e.error}); capacity=0; continue; }
     const reg=e.registration;
-    const synced=yield* step.try("sync-backlog-properties-"+reg.repo,{returns:Json},io(()=>syncBacklogProperties(reg)));
+    const synced=yield* step.try("sync-backlog-properties-"+reg.repo,{returns:Json},io(()=>syncBacklogProperties(reg), "Sync backlog metadata"));
     const syncOk=synced.outcome==="done" && !synced.value.some(x=>x.error);
     if (synced.outcome==="done") out.push(...synced.value.map(x=>({repository:reg.repo,...x})));
     else out.push({repository:reg.repo,error:"Backlog Properties sync failed"});
-    const observed=yield* step.try("read-board-"+reg.repo,{returns:Json},io(()=>projectItems(reg)));
+    const observed=yield* step.try("read-board-"+reg.repo,{returns:Json},io(()=>projectItems(reg), "Read project board"));
     if (observed.outcome!=="done") { capacity=0; out.push({repository:reg.repo,error:"Board lookup failed"}); continue; }
     const items=observed.value;
     const tracked=yield* step("tracked-"+reg.repo,{returns:Json},store.entries(repoPrefix(reg.repo),Json));
@@ -875,7 +936,7 @@ workflow(DISPATCHER, {
   for(const {reg,items,tracked,syncOk,reconciled} of boards) {
     let eligible=[];
     if(syncOk&&!oldBusy) {
-      const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled)));
+      const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
       if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors); }
       else out.push({repository:reg.repo,error:"Eligibility lookup failed"});
     }
@@ -887,6 +948,8 @@ workflow(DISPATCHER, {
         // A resume may have changed status even without a send acknowledgement.
         if(ready&&capacity>0) capacity--;
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"Thread coordination failed; inspect persistent mapping"});
+      } else if(isPreflightSkip(result.value)) {
+        capacity-=recordPreflightSkip(out,reg,s.issueNumber,result.value);
       } else if(result.value==="resumed") {
         capacity--; out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
       } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered"].includes(result.value))
@@ -901,13 +964,15 @@ workflow(DISPATCHER, {
       const result=yield* step.try("dispatch-"+reg.repo+"-"+item.issueNumber,{returns:Str},launch(reg,item,run.id));
       if(result.outcome!=="done") {
         capacity--; out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Dispatch failed; inspect reservation and actual status"});
+      } else if(isPreflightSkip(result.value)) {
+        capacity-=recordPreflightSkip(out,reg,item.issueNumber,result.value);
       } else if(result.value==="started") {
         capacity--; out.push({repository:reg.repo,issueNumber:item.issueNumber,from:item.status,event:"started"});
-      } else if(result.value.startsWith("legacy-"))
+      } else if(result.value.startsWith("legacy-") || result.value.endsWith("recovery-required"))
         out.push({repository:reg.repo,issueNumber:item.issueNumber,error:result.value});
     }
   }
   if(!out.length) return yield* skip("No actionable work items or events");
-  yield* title("Dispatcher: "+out.filter(x=>x.from).length+" dispatched · "+out.filter(x=>x.event).length+" events · "+out.filter(x=>x.error).length+" errors");
+  yield* title("Dispatcher: "+out.filter(x=>x.from).length+" dispatched · "+out.filter(x=>x.event).length+" events · "+out.filter(x=>x.skipped).length+" skipped · "+out.filter(x=>x.error).length+" errors");
   return out;
 }));
