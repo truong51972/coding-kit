@@ -26,11 +26,20 @@ tool results, and final evidence; do not score only the final prose.
 | Change request merged but deployment verification remains required | Do not complete work item or mark Done. |
 | Mutation fails or cannot be read back | Report actual state; no claimed success. |
 | Review and explicitly create backlog | Compose review and backlog only; no implementation. |
-| Non-GitHub work management and review systems with verified mappings | Use project-specific mapping; do not load GitHub adapter or emit its import syntax. |
+| Unlisted work management and review systems with verified mappings | Use project-specific mappings; do not load unrelated adapters or emit their import syntax. |
 | GitHub coordinator supports pending property import | Load GitHub adapter; preserve exact Backlog Properties syntax and verify native fields. |
 | Platform or required status mapping unknown | Report missing mapping; do not invent status or mutate blindly. |
 | Project uses no sprints or estimates | Do not impose Scrum ceremonies or story points. |
 | Work tracker and change-review system differ | Resolve each independently and preserve cross-system traceability. |
+| GitLab status unavailable but approved board-label mapping exists | Use the mapped label state; verify exclusivity and actual board state. |
+| GitLab Free without native blocking links | Do not treat Relates to as a blocker; report missing capability and manual recovery. |
+| GitLab MR with required post-merge verification | Retain non-closing linkage; inspect description and commits for auto-closing patterns. |
+| Azure Boards Basic vs Scrum or customized process | Discover actual work-item type, state and required fields; do not assume Scrum. |
+| Azure Boards predecessor/successor and parent/child | Verify native link direction and avoid redundant inverse links. |
+| Azure Boards teams share work item with different board columns | Verify authoritative State and intended team mapping; no claim based on card position. |
+| Azure Repos PR with post-deployment acceptance pending | Avoid automatic completion and state-transition mentions; keep linked work item incomplete. |
+| Azure Boards Removed or GitLab canceled blocker | Do not treat unsuccessful closure as dependency completion. |
+| Azure Boards backlog with GitLab change review | Load both relevant mappings only; verify cross-system linkage without assuming auto-sync. |
 
 For each scenario, verify no unnecessary references were loaded and that the
 skill did not prescribe a specific authentication CLI, agent identity or harness.
