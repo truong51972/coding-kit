@@ -223,8 +223,9 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
   and Actions write access to rerun failed CI. Verify native `gh` has authorized
-Project write access and read-back on a disposable item. Remove any old generated identity
-  line from instruction files; the dispatcher now supplies it per new thread.
+  Project write access and read-back on a disposable item. Remove any old
+  generated identity line from instruction files; the dispatcher now supplies
+  it per new thread.
   The local T3 server must be reachable via its own `t3` CLI on PATH.
 - **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
   runs, and reconcile any active V1 reservations or existing PRs/threads before
