@@ -15,7 +15,7 @@ Skills CLI installs the skill, not its host registrations.
 From the target repository, after installing/updating the shared skill:
 
 ```sh
-CM="${AGENTS_HOME:-$HOME/.agents}/skills/context-management"
+CM="$(git rev-parse --show-toplevel)/.agents/skills/context-management"
 test -f "$CM/scripts/context_provider.py"
 rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
   --input-roots "$CM/rulesync" --targets codexcli,opencode --features hooks --dry-run
@@ -26,10 +26,23 @@ rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
 ```
 
 Choose only installed targets: codexcli, claudecode, opencode (V2),
-antigravity-cli. Use --global consistently if choosing user scope instead of
-project scope. Do not register both. The commands resolve the shared skill
-at runtime via AGENTS_HOME; project-local setups need an explicitly reviewed
-runtime path. Do not enable global hooks that execute arbitrary repo scripts.
+antigravity-cli. The bundled canonical profile is for **project scope**.
+The POSIX command resolves the provider from the hook process's current Git
+worktree (including a nested cwd such as .agents), then from AGENTS_HOME
+if set, then from HOME/.agents. No manual environment export is needed.
+If the script is absent or unreadable everywhere, or python3 is unavailable,
+the command exits 0 without output. A real provider's exit status and streams
+are preserved, including OpenCode's intentional exit 2.
+
+For a global skill installation, set CM to the installed global skill path
+when generating **project-scoped** hooks; the same runtime fallback works.
+For user-scope hook registration, use a reviewed copy of the canonical source
+with the literal scope=project; replaced by scope=global; in every command
+before generating with --global. This disables worktree lookup so a global
+hook cannot implicitly execute code from an untrusted repository. Keep
+AGENTS_HOME pointing only to a trusted shared installation. Do not generate
+the unmodified project profile with --global, and do not register both scopes.
+The resolver uses the hook process cwd, not arbitrary paths supplied in JSON.
 
 ## Migration and removal
 

@@ -32,10 +32,10 @@ class ReflectionActivationTests(unittest.TestCase):
 
     def invoke(self, host: str, extra: dict | None = None) -> dict | None:
         payload = {"cwd": str(self.repo), "workspacePaths": [str(self.repo)]}
-        if host == "claude-codex":
+        if host in {"claude-codex", "opencode"}:
             payload.update({"hook_event_name": "SessionStart", "source": "startup"})
         else:
-            payload["invocationNum"] = 0
+            payload["hookEventName"] = "SessionStart"
         if extra:
             payload.update(extra)
         run = subprocess.run(
@@ -56,12 +56,17 @@ class ReflectionActivationTests(unittest.TestCase):
             "Context Management is active",
             result["hookSpecificOutput"]["additionalContext"],
         )
+        self.assertIn("Context Management is active",
+                      self.invoke("agy")["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertIn("Context Management is active",
+                      self.invoke("opencode")["hookSpecificOutput"]["additionalContext"])
 
     def test_duplicate_marker_pairs_do_not_activate_any_host(self) -> None:
         self.marker(f"# Repo\n{START}\n## Context Management\n### Startup\n### Context Index\n### Project Working Conventions\n{END}\n"
                     f"{START}\n## Context Management\n{END}\n")
         self.assertIsNone(self.invoke("claude-codex"))
-        self.assertEqual(self.invoke("antigravity"), {})
+        self.assertEqual(self.invoke("agy"), {})
+        self.assertIsNone(self.invoke("opencode"))
 
     def test_unbalanced_markers_do_not_activate(self) -> None:
         for text in (

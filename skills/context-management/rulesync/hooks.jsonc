@@ -6,7 +6,7 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-codex; fi; done; exit 0'",
           "timeout": 3,
           "matcher": "startup|resume|compact|fork"
         }
@@ -14,28 +14,28 @@
       "subagentStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-codex; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host codex-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host codex-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host codex-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host codex-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ]
@@ -46,7 +46,7 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-codex; fi; done; exit 0'",
           "timeout": 3,
           "matcher": "startup|resume|compact|fork"
         }
@@ -54,28 +54,28 @@
       "subagentStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-codex",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-codex; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "preCompact": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-reflect; fi; done; exit 0'",
           "timeout": 3,
           "matcher": "manual|auto"
         }
@@ -83,14 +83,14 @@
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUseFailure": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host claude-reflect",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host claude-reflect; fi; done; exit 0'",
           "timeout": 3
         }
       ]
@@ -101,35 +101,35 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host opencode; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "beforeSubmitPrompt": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host opencode; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host opencode; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUseFailure": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host opencode; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "sh -c 'exec python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host opencode'",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host opencode; fi; done; exit 0'",
           "timeout": 3
         }
       ]
@@ -140,28 +140,28 @@
       "sessionStart": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host agy; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "preModelInvocation": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host agy; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "postToolUse": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host agy; fi; done; exit 0'",
           "timeout": 3
         }
       ],
       "stop": [
         {
           "type": "command",
-          "command": "python3 \"${AGENTS_HOME:-$HOME/.agents}/skills/context-management/scripts/context_provider.py\" --host agy",
+          "command": "sh -c 'scope=project; project=; if [ \"$scope\" = project ]; then root=$(git rev-parse --show-toplevel 2>/dev/null) || root=; [ -z \"$root\" ] || project=\"$root/.agents\"; fi; command -v python3 >/dev/null 2>&1 || exit 0; for base in \"$project\" \"${AGENTS_HOME:-}\" \"${HOME:+$HOME/.agents}\"; do [ -n \"$base\" ] || continue; provider=\"$base/skills/context-management/scripts/context_provider.py\"; if [ -f \"$provider\" ] && [ -r \"$provider\" ]; then exec python3 \"$provider\" --host agy; fi; done; exit 0'",
           "timeout": 3
         }
       ]
