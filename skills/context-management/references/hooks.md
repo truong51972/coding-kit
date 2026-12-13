@@ -3,7 +3,7 @@
 Hooks are an optional runtime adapter for Context Management. They reduce the
 chance that an agent forgets startup context, loses routing after compaction, or
 starts a subagent without the repository context contract. REFLECT is a separate
-agent reasoning procedure: see [reflect.md](reflect.md). The Codex/Claude adapters now offer once-per-turn Stop reflection enabled by default when explicitly installed
+agent reasoning procedure: see [reflect.md](reflect.md). The Codex/Claude adapters offer once-per-turn Stop reflection enabled by default when explicitly installed
 continuation after observed substantive activity or failure. This remains a semantic *request* to
 the agent, not proof that SYNC, CAPTURE, or TRACK_ASSUMPTION occurred.
 
@@ -49,7 +49,7 @@ The adapters intentionally do not add a default `PreToolUse(Edit/Write)` path
 router. That can be added later if repository experience shows it is necessary;
 leaving it out keeps V1 deterministic and avoids context noise during exploration.
 
-## Rulesync registration (recommended: Codex and Claude Code)
+## Rulesync registration (canonical for Codex, Claude Code, OpenCode V2, AGY CLI)
 
 Use the standalone Rulesync **v47.0.0 or later** CLI. The bundled
 [canonical hooks](../rulesync/hooks.jsonc) use the original command providers;
@@ -71,8 +71,9 @@ rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
   --input-roots "$CM/rulesync" --targets codexcli --features hooks --check
 ```
 
-Use `claudecode` instead of `codexcli` for Claude, or
-`codexcli,claudecode` for both. Add `--global` to each command for
+Choose a comma-separated subset of `codexcli,claudecode,opencode,antigravity-cli`.
+OpenCode V2 requires 2.2.1+ for active Stop continuation; use the V1 native
+fallback for V1. AGY uses the current CLI hook schema. Add `--global` to each command for
 user-scope output. Prefer one scope, not both. Commands resolve the shared
 skill under `${AGENTS_HOME:-$HOME/.agents}` at **runtime**, without a
 machine-specific Python or checkout path. The global skill installation is
@@ -87,8 +88,8 @@ that dynamically executes arbitrary repository-local scripts.
    (including inline Codex `[hooks]` in config.toml). Check for prior
    Rulesync-owned hooks and existing Context Management registrations.
 2. **Before** first generation, remove only old Context Management entries
-   using the legacy `hook_ops.py codex remove` or `claude remove`, with the
-   original scope. If a registration was manually added elsewhere, remove
+   using the legacy `hook_ops.py <provider> remove` with the original scope
+   (including `opencode` and `antigravity`). Back up the old native plugin first. If a registration was manually added elsewhere, remove
    that entry explicitly. Do not remove unrelated hooks, and do not run
    the legacy installer afterward. Do not remove a Rulesync-managed entry
    using the legacy helper after migration.
@@ -113,14 +114,26 @@ Claude override arrays if desired, preserving the default REFLECT handlers.
 
 ### Compatibility boundary
 
-Rulesync v47 OpenCode V2 generation re-injects cached sessionStart context
-on each agent-loop model request and its Stop continuation uses exit code 2,
-not the Codex JSON decision contract. This is not behavioral parity with
-the current native adapters' one-time bootstrap, compaction refresh and
-inline REFLECT. Do **not** target `opencode` or `opencodev1` with this
-profile or register a second generated plugin. Keep the existing native
-OpenCode V1/V2 and Antigravity adapters for now. Their migration is gated on
-host-specific runtime evidence, not just matching event names.
+The canonical profile now includes OpenCode V2 and Antigravity CLI. Do not
+run a legacy native adapter alongside its generated replacement.
+
+- OpenCode V2 uses SessionStart, prompt reset, completed/failed tool observations
+  and Stop. Stop translates the shared REFLECT decision into exit code 2 and
+  stderr feedback. OpenCode 2.2.1+ is required for continuation. Rulesync may
+  miss SessionStart on cold start/resume and caches startup output into model
+  requests. Keep startup/REFLECT routing in AGENTS.md as the baseline.
+  Generated hooks do not yet reproduce the native sparse compaction checkpoint
+  or per-agent inline reminder. Do not claim behavioral parity.
+- AGY uses SessionStart with nested systemMessage, PreInvocation (invocation 0
+  resets the activity guard), PostToolUse and Stop with decision=continue.
+  Only fully idle, normal completion can continue; continuationActive prevents
+  repeated continuation. No CLI compaction hook exists. Validate repeated turns
+  and continuation on the installed AGY version.
+- Commands use the shared skill path, not hook process cwd. AGY may run from
+  .agents/; OpenCode wraps its command in POSIX sh for shell expansion.
+- First migrate in a disposable project. Keep native rollback files until live
+  startup, resume, compaction, repeated turns and worktree isolation have been
+  checked. Generate only once per effective scope.
 
 See upstream [input roots](https://github.com/dyoshikawa/rulesync/blob/v47.0.0/docs/guide/separate-input-root.md)
 and [configuration](https://github.com/dyoshikawa/rulesync/blob/v47.0.0/docs/guide/configuration.md).
@@ -273,13 +286,13 @@ After updating from the former separate `experiences` skill, remove that old
 skill installation via your skill manager when convenient. Its existing
 `.agents/experiences/` and personal notebook data require **no migration**.
 
-## Antigravity / `agy`
+## Antigravity / `agy` (legacy rollback only)
 
 Merge `hooks/antigravity-hooks.json` into `.agents/hooks.json` or the global
 Antigravity hooks configuration.
 
-Antigravity currently exposes `PreInvocation` rather than a dedicated
-`SessionStart`/compaction lifecycle event. The adapter therefore executes at each
+The legacy Antigravity template uses `PreInvocation` rather than the current
+`SessionStart`. The legacy adapter therefore executes at each
 invocation boundary but emits context only for `invocationNum == 0`; later calls
 return an empty object. This keeps token overhead near zero after bootstrap, but
 there is still a small process-spawn cost for the configured command hook.
@@ -289,7 +302,7 @@ host-owned runtime data and would make this integration brittle. Until the host
 exposes a compact lifecycle event, rely on the agent's compacted state plus normal
 `understand` behavior.
 
-## OpenCode
+## OpenCode (native V1 fallback / V2 rollback)
 
 OpenCode exposes the compact boundary directly, which is the most important hook
 for this integration. Two thin adapters are shipped because V1 and V2 use
@@ -377,7 +390,7 @@ interrupt, permission rejection, or unobserved external write. Verify hook behav
 Reinstall to reconcile existing continuity-only or previous launcher-based
 registrations with the current default. An existing launcher file is not deleted.
 
-OpenCode V1/V2 use their existing plugins. Both adapters now inject a small
+The native OpenCode V1 fallback and V2 rollback plugins inject a small
 REFLECT reminder into the **next available model context** after an observed
 successful write/edit tool call; this does not create a new model turn at idle.
 Compaction preserves pending candidate pointers. OpenCode V1 and V2 plugin
