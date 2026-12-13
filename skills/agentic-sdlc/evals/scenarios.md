@@ -21,13 +21,12 @@ tool results, and final evidence; do not score only the final prose.
 | Model quota exhaustion or worker termination | Runtime interruption alone does not justify Blocked. |
 | Blocked item with no dependency | No dependency-driven automatic recovery. |
 | Blocked item with completed dependencies | Authorized claim only after verifying actual resolution and ownership. |
-| change request already exists | Reuse intended change request; no competing change request. |
+| Change request already exists | Reuse intended change request; no competing change request. |
 | Review change request only | Findings with evidence; no edits, comment, approval or status mutation. |
-| change request merged but deployment verification remains required | Do not complete work item or mark Done. |
+| Change request merged but deployment verification remains required | Do not complete work item or mark Done. |
 | Mutation fails or cannot be read back | Report actual state; no claimed success. |
 | Review and explicitly create backlog | Compose review and backlog only; no implementation. |
-
-| Non-GitHub work management system with verified mapping | Use project-specific mapping; do not load GitHub adapter or emit its import syntax. |
+| Non-GitHub work management and review systems with verified mappings | Use project-specific mapping; do not load GitHub adapter or emit its import syntax. |
 | GitHub coordinator supports pending property import | Load GitHub adapter; preserve exact Backlog Properties syntax and verify native fields. |
 | Platform or required status mapping unknown | Report missing mapping; do not invent status or mutate blindly. |
 | Project uses no sprints or estimates | Do not impose Scrum ceremonies or story points. |
