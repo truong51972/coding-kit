@@ -43,6 +43,7 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 | [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Agentic software development lifecycle: backlog, Kanban, task ownership, PR review, acceptance evidence, release, and feedback. |
 | [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
 | [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Opt-in GitHub App identity profiles and repository-scoped Git/GH authentication through standalone GHA. |
+| [`mechanical-enforcement`](skills/mechanical-enforcement/SKILL.md) | Turn engineering invariants into deterministic guardrails and design lightweight, minute-aware CI checks. |
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Production system/developer prompts for structured extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 
 Skills have task-specific references and, where needed, helper scripts, hook adapters, examples, or tests. The agent should load relevant references on demand rather than ingesting every file.
@@ -107,6 +108,7 @@ coding-kit/
     ├── agentic-sdlc/
     ├── context-management/
     ├── github-agent-identity/
+    ├── mechanical-enforcement/
     └── system-prompt-builder/
 ```
 
