@@ -837,11 +837,13 @@ function dueRecovery(reg,state,t,now) {
   return canRemind(t) && policy(reg).reminderMs > 0 && Number.isFinite(updated) &&
     now - Math.max(updated,state.lastReminderAt) >= policy(reg).reminderMs;
 }
-async function recoveryStillDue(reg,state,t) {
+async function recoveryItemInProgress(reg,state) {
   const item = await readItem(reg,state.itemId);
-  if (item.isArchived || item.content?.state !== "OPEN" || !managedItem(reg,item) ||
-      item.content.number !== state.issueNumber || norm(statusOf(item)) !== norm(policy(reg).inProgressStatus)) return false;
-  return dueRecovery(reg,state,t,Date.now());
+  return managedItem(reg,item) && item.content.number === state.issueNumber &&
+    norm(statusOf(item)) === norm(policy(reg).inProgressStatus);
+}
+async function recoveryStillDue(reg,state,t) {
+  return await recoveryItemInProgress(reg,state) && dueRecovery(reg,state,t,Date.now());
 }
 async function paginatedComments(path) {
   const result = await gh(["api", "--paginate", "--slurp", path + "?per_page=100"]);
@@ -1012,8 +1014,19 @@ function deliver(reg,state,event,claimItem = null) {
       }
       yield* io(() => setInProgress(reg,claimItem.itemId), "Resume board claim");
     }
-    const sendable = (yield* io(() => readThread(reg,state.threadId), "Final delivery thread check")).thread;
-    const stillDue = event.kind !== "reminded" || (yield* io(()=>recoveryStillDue(reg,state,sendable),"Recovery pre-send recheck"));
+    let sendable, stillDue;
+    try {
+      // Read the board first so the last external read before send is the thread.
+      const boardEligible = event.kind !== "reminded" ||
+        (yield* io(()=>recoveryItemInProgress(reg,state),"Recovery pre-send board check"));
+      sendable = (yield* io(() => readThread(reg,state.threadId), "Final delivery thread check")).thread;
+      stillDue = boardEligible && (event.kind !== "reminded" || dueRecovery(reg,state,sendable,Date.now()));
+    } catch (error) {
+      // No native send has been attempted. A claimed resume is different:
+      // its board mutation already happened, so preserve its recovery marker.
+      if (!claimItem) yield* io(()=>writeState(reg.repo,n,state),"Release unsent reservation");
+      throw error;
+    }
     if (!canSend(sendable) || !stillDue) {
       if (claimItem) return "delivery-recovery-required"; // Board claim already happened.
       yield* io(()=>writeState(reg.repo,n,state),"Release unsent reservation");
@@ -1089,9 +1102,13 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
         patch:{fingerprint:eligible.fingerprint,lastReminderAt:now},
         message:"Work item is eligible to resume. Reconcile its current state and continue."},eligible);
     }
-    const batch = policy(reg).routeIssueFeedback
-      ? yield* io(async () => commentBatch(reg,await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback")
-      : {trusted: [], cursor: state.cursor};
+    let batch = {trusted: [], cursor: state.cursor}, feedbackError;
+    try {
+      if (policy(reg).routeIssueFeedback)
+        batch = yield* io(async () => commentBatch(reg,await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback");
+    } catch (error) {
+      feedbackError = error;
+    }
     if (batch.trusted.length) {
       const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
       return yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
@@ -1102,16 +1119,27 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
       state = {...state,cursor:batch.cursor};
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Persist comment cursor");
     }
-    const feedback = yield* io(() => prFeedback(reg,t,state), "Read PR feedback");
+    let feedback = [];
+    if (!feedbackError) {
+      try {
+        feedback = yield* io(() => prFeedback(reg,t,state), "Read PR feedback");
+      } catch (error) {
+        feedbackError = error;
+      }
+    }
     if(feedback.length) {
       return yield* deliver(reg,state,{kind:"pr-feedback",key:"pr-feedback-"+tickId,
         patch:{prSeen:[...(state.prSeen??[]),...feedback.map(e=>e.key)],lastReminderAt:now},
         message:"New pull request feedback (may overlap native watcher events):\n"+feedback.map(e=>e.url).join("\n")});
     }
     if (norm(status) === norm(policy(reg).inProgressStatus) && dueRecovery(reg,state,t,now)) {
-      return yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
+      const result = yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
         message:"Idle check-in: reconcile the current work item and any outstanding work or external waits. Follow the agentic-sdlc skill; continue authorized work, retain a justified wait, or synchronize the appropriate lifecycle state. Report evidence and the next action."});
+      if (feedbackError && result === "reminded") return "reminded-feedback-deferred";
+      if (feedbackError) throw feedbackError;
+      return result;
     }
+    if (feedbackError) throw feedbackError;
     return "unchanged";
   });
 }
@@ -1172,6 +1200,8 @@ workflow(DISPATCHER, {
         consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
       } else if(result.value==="resumed") {
         consume(); out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
+      } else if(result.value==="reminded-feedback-deferred") {
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",error:"Feedback read failed; retry on next tick"});
       } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered","state-cleaned"].includes(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:result.value});
       else if(result.value.endsWith("recovery-required"))

@@ -135,6 +135,11 @@ quiescent thread after the threshold (and not more often than that threshold).
 It does not inspect PR/check state or external jobs, promote PRs, or change
 board status itself. T3 v0.1.16 Waiting can be quiescent even with a native
 watch; active runs, known background work and pending input remain excluded.
+Feedback-read errors do not suppress a due check-in: failed feedback remains
+eligible for retry, and the tick reports the failure. Before sending, the
+dispatcher rechecks the board and then the thread. A failed read before
+any send releases an unclaimed delivery reservation; ambiguous native
+send acknowledgements still require reconciliation without blind replay.
 The agent reconciles its actual work, including CI, external builds or training,
 and verifies project gates before changing status. A valid external wait can
 continue after the check-in.

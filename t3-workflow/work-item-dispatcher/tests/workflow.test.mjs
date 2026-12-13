@@ -51,7 +51,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
   let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false;
-  let readHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false;
+  let readHook = () => {}, threadReadHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false, failPrFeedback = false;
   const issue = number => ({
     id: "issue" + number, number, state: closedIssues.has(number)?"CLOSED":"OPEN", body: bodies.get(number) ?? "",
     author: { login: authors.get(number) ?? actor.login }, editor: editors.has(number) ? { login: editors.get(number) } : null,
@@ -113,6 +113,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         if(failStart) {failStart=false;throw Error("Lost start acknowledgement");}
         value={threadId:id,runId:"native"+id};
       } else if(action==="show") {
+        threadReadHook(args[2]);
         const thread=threads.get(args[2]);
         if(!thread) throw Error("Missing thread");
         value={thread,messages:args.includes("50")?thread.messages:[],error:null};
@@ -209,7 +210,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } } } };
     } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
     else if (args[0] === "api" && args.includes("--slurp")) {
-      if(failComments) throw Error("HTTP 403 private-token");
+      if(failComments || (failPrFeedback && !args.at(-1).startsWith("repos/"+repo+"/issues/"+n+"/comments?"))) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
       value=[match ? issueCommentRows.get(Number(match[1]))??[] : prRows.get(args.at(-1).split("?")[0])??[]];
     }
@@ -234,8 +235,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   vm.runInContext(source.replace("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
-    onItemRead: hook => { readHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
-    failComments: () => { failComments = true; }, failList: () => { failList = true; },
+    onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
+    failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
     failStateRename:()=>{failStateRename=true;},
     tick:(id,input={})=>run(dispatcher.body(input, {id})),
@@ -515,6 +516,64 @@ test("idle recovery skips true waiting, stopped threads, review and young thread
   s.setStatus(42,"In Progress");t.updatedAt=new Date(Date.now()-9*60*1000).toISOString();
   await assert.rejects(s.tick("young"),/No actionable/);
   assert.equal(s.sent.length,0);
+});
+test("failed final recovery board or thread read releases unsent reservation and retries",async()=>{
+  for(const failure of ["board","thread"]) {
+    const s=setup();await s.tick("first");
+    const t=s.threads.get("thread1");recoveryFixture(s,t);
+    const fail=()=>{if(s.state(42)?.pendingDelivery) throw Error("transient read failure");};
+    if(failure==="board") s.onItemRead(fail); else s.onThreadRead(fail);
+    const result=await s.tick("preflight-failed");
+    assert.match(result[0].error,/Thread coordination failed/);
+    assert.equal(s.state(42).pendingDelivery,undefined);
+    assert.equal(s.state(42).lastReminderAt,0);
+    assert.equal(s.sent.length,0);
+    s.onItemRead(()=>{});s.onThreadRead(()=>{});
+    assert.equal((await s.tick("retry"))[0].event,"reminded");
+    assert.equal(s.sent.length,1);assert.equal(s.started.length,1);
+  }
+});
+test("recovery final thread check follows board read and suppresses new user input",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");recoveryFixture(s,t);
+  s.onItemRead(()=>{if(s.state(42)?.pendingDelivery)t.pendingRequestCount=1;});
+  await assert.rejects(s.tick("new-question"),/No actionable/);
+  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.equal(s.sent.length,0);
+});
+test("recovery rechecks board status after reservation and does not send to review",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");recoveryFixture(s,t);
+  s.onItemRead(()=>{if(s.state(42)?.pendingDelivery)s.setStatus(42,"In Review");});
+  await assert.rejects(s.tick("new-status"),/No actionable/);
+  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.equal(s.sent.length,0);
+});
+test("feedback read failures do not prevent due recovery or advance feedback cursors",async()=>{
+  for(const failure of ["failComments","failPrFeedback"]) {
+    const s=setup();await s.tick("first");
+    const t=s.threads.get("thread1");t.status="waiting";
+    t.pullRequests=[{repository:s.repo,number:99,url:"https://github.com/test/repo/pull/99",watching:true,state:"open"}];
+    recoveryFixture(s,t);s[failure]();
+    const before=s.state(42);
+    const result=await s.tick("feedback-failed");
+    assert.equal(result[0].event,"reminded");
+    assert.match(result[0].error,/Feedback read failed/);
+    assert.equal(s.state(42).cursor,before.cursor);
+    assert.deepEqual(s.state(42).prSeen,before.prSeen);
+    assert.equal(s.sent.length,1);
+    s[failure](false);s.addComment(100);
+    assert.equal((await s.tick("feedback-retry"))[0].event,"comments");
+    assert.equal(s.sent.length,2);
+  }
+});
+test("ambiguous recovery send keeps reservation and is never blindly retried",async()=>{
+  const s=setup();await s.tick("first");
+  recoveryFixture(s,s.threads.get("thread1"));s.loseSend(true);
+  assert.match((await s.tick("ambiguous-recovery"))[0].error,/Thread coordination failed/);
+  assert.ok(s.state(42).pendingDelivery);
+  assert.equal((await s.tick("reconcile-ambiguous"))[0].error,"delivery-recovery-required");
+  assert.equal(s.sent.length,1);
 });
 test("recovery config defaults to ten minutes and supports explicit legacy hours",()=>{
   const {api}=setup();
