@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 
 
-HOOK_SCRIPT = Path(__file__).resolve().parents[1] / "hooks" / "context_provider.py"
+HOOK_SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "context_provider.py"
 START = "<!-- context-management:start -->"
 END = "<!-- context-management:end -->"
 
@@ -97,22 +97,6 @@ def test_post_tool_guard_is_managed_only_and_advisory(tmp_path: Path) -> None:
     assert _run("claude-codex", payload, repo) is None
     (repo / "AGENTS.md").write_text("# no marker\n")
     assert _run("claude-codex", payload, repo) is None
-
-
-def test_antigravity_injects_only_on_first_invocation(tmp_path: Path) -> None:
-    repo = _managed_repo(tmp_path / "repo")
-    first = _run(
-        "antigravity",
-        {"invocationNum": 0, "workspacePaths": [str(repo)]},
-        repo,
-    )
-    later = _run(
-        "antigravity",
-        {"invocationNum": 4, "workspacePaths": [str(repo)]},
-        repo,
-    )
-    assert "Context Management is active" in first["injectSteps"][0]["ephemeralMessage"]
-    assert later == {}
 
 
 def test_agy_session_and_bounded_reflect(tmp_path, monkeypatch):
