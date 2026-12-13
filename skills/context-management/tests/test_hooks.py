@@ -113,3 +113,63 @@ def test_antigravity_injects_only_on_first_invocation(tmp_path: Path) -> None:
     )
     assert "Context Management is active" in first["injectSteps"][0]["ephemeralMessage"]
     assert later == {}
+
+
+def test_agy_session_and_bounded_reflect(tmp_path, monkeypatch):
+    repo = _managed_repo(tmp_path / "repo")
+    hook_dir = repo / ".agents"
+    hook_dir.mkdir()
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+    common = {"cwd": str(repo), "conversationId": "agy-test", "workspacePaths": [str(repo)]}
+
+    def event(name, **extra):
+        return _run("agy", {**common, "hookEventName": name, **extra}, hook_dir)
+
+    assert "Context Management is active" in event("SessionStart")["injectSteps"][0]["systemMessage"]["systemMessage"]
+    stop = {"fullyIdle": True, "terminationReason": "NO_TOOL_CALL", "continuationActive": False, "executionNum": 0}
+    event("PreInvocation", invocationNum=0)
+    event("PostToolUse", toolCall={"name": "edit_file", "args": {"Path": ".agents/contexts/a.md"}})
+    assert event("Stop", **stop) == {}
+    event("PreInvocation", invocationNum=0)
+    event("PostToolUse", toolCall={"name": "edit_file", "args": {"Path": "src/app.py"}})
+    assert event("Stop", **{**stop, "fullyIdle": False}) == {}
+    assert event("Stop", **{**stop, "terminationReason": "USER_CANCELED"}) == {}
+    assert event("Stop", **stop)["decision"] == "continue"
+    assert event("Stop", **stop) == {}
+    assert event("Stop", **{**stop, "continuationActive": True, "executionNum": 1}) == {}
+    event("PreInvocation", invocationNum=0)
+    event("PostToolUse", toolCall={"name": "edit_file", "args": {"Path": "src/next.py"}})
+    assert event("Stop", **stop)["decision"] == "continue"
+    assert not (repo / ".agents" / "contexts").exists()
+
+
+def test_opencode_exit_contract_and_turn_reset(tmp_path, monkeypatch):
+    repo = _managed_repo(tmp_path / "repo")
+    other = _managed_repo(tmp_path / "other")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
+
+    def event(name, root=repo, **extra):
+        payload = {"hook_event_name": name, "cwd": str(root), "session_id": "oc-test", **extra}
+        return subprocess.run(
+            [sys.executable, str(HOOK_SCRIPT), "--host", "opencode"],
+            cwd=root, input=json.dumps(payload), text=True, capture_output=True,
+        )
+
+    start = event("SessionStart")
+    assert start.returncode == 0
+    assert "Context Management is active" in json.loads(start.stdout)["hookSpecificOutput"]["additionalContext"]
+    assert event("UserPromptSubmit", prompt="review").returncode == 0
+    assert event("PostToolUse", tool_name="patch", tool_input={"patchText": "*** Update File: .agents/contexts/a.md"}).returncode == 0
+    assert event("Stop", stop_hook_active=False).returncode == 0
+    assert event("UserPromptSubmit", prompt="edit").returncode == 0
+    assert event("PostToolUse", tool_name="edit", tool_input={"path": "src/app.py"}).returncode == 0
+    assert event("Stop", root=other, stop_hook_active=False).returncode == 0
+    result = event("Stop", stop_hook_active=False)
+    assert result.returncode == 2
+    assert "Context Management for REFLECT" in result.stderr
+    assert not result.stdout
+    assert event("Stop", stop_hook_active=False).returncode == 0
+    assert event("Stop", stop_hook_active=True).returncode == 0
+    assert event("UserPromptSubmit", prompt="next").returncode == 0
+    assert event("PostToolUseFailure", tool_name="shell").returncode == 0
+    assert event("Stop", stop_hook_active=False).returncode == 2
