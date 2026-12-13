@@ -7,7 +7,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-PROVIDER = Path(__file__).resolve().parents[1] / "hooks/context_provider.py"
+PROVIDER = Path(__file__).resolve().parents[1] / "scripts/context_provider.py"
 START = "<!-- context-management:start -->"
 END = "<!-- context-management:end -->"
 
