@@ -37,7 +37,8 @@ Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start 
 | PR general comments / inline feedback / submitted reviews | Dispatcher forwards trusted human links when native T3 uses the human account |
 | CI, head changes, conflict, PR merge/close | Native PR watcher (ask agent to watch until merged) |
 | Idle work in progress | Dispatcher reminder after six hours, only with no active run, pending request, background task, open PR or active watcher |
-| Closed/archived/missing board item | Stop routine routing; retain mapping for audit/reopen |
+| Closed issue | Remove JSON state only after confirmed closure, quiescent thread and no unresolved reservation |
+| Archived/missing board item | Stop routine routing; retain state unless closure is independently verified |
 | Lost start or send acknowledgement | Reconcile; never blindly launch/send twice |
 
 WIP is bounded by both the host-wide `CONFIG.concurrency` (default three across all enabled repositories) and each repository's `maxWip` (default three). Count open board items in configured In Progress/In Review states plus uncertain launch reservations not already counted. It is not T3 provider-level concurrency. Manual WIP counts. Blocked work releases its board WIP slot. Backlog
@@ -82,11 +83,27 @@ reconcile the PR before acting. Verify this on the live server before enabling.
 
 ## Persistent mapping and recovery
 
-Store prefix: `work-item-dispatcher/<owner>/<repo>/<issue>`.
+Dispatcher-owned files, relative to the deployed workflow definition:
+
+```text
+~/.t3/workflows/
+├── work-item-dispatcher.ts
+└── work-item-dispatcher/
+    ├── projects.json
+    └── state/
+        └── owner/
+            ├── omni-agent/
+            │   ├── 255.json
+            │   └── 256.json
+            └── coding-kit/
+                └── 42.json
+```
+
+The registry and state are host-local. State uses canonical lowercase owner/repo and numeric issue filenames. No T3 Workflow Store API or direct database access is used; T3 still journals durable workflow steps.
 Values contain board/item ID, deterministic dispatch title, native thread ID,
 issue comment cursor, seen PR remark IDs, launch/reminder times, last attempted
 blocker fingerprint, and pending delivery metadata when applicable.
-No mirrored Kanban state, conversation history or CI result storage.
+No mirrored Kanban state, conversation history or CI result storage. Writes use a unique same-directory temporary file, flush and atomic rename. State is validated on read and write; malformed or unreadable files block new claims. The dispatcher is the sole writer (`concurrency: 1`); do not edit files or run another dispatcher against the same directory concurrently. This is not a multi-file transaction or a distributed lock.
 
 Reserve before changing status or launching. A lost launch acknowledgement
 looks up the exact dispatch title in the registered native project; exactly
@@ -106,12 +123,12 @@ Replay rereads the authoritative mapping and board item before routing.
 These operations are not an atomic transaction with GitHub/T3; they fail
 closed, preferring manual reconciliation to duplicate execution.
 
-For recovery inspect `t3 workflow store list work-item-dispatcher/`,
+For recovery inspect `work-item-dispatcher/state/<owner>/<repo>/<issue>.json` beside the workflow,
 `t3 thread list --project /path/to/repo --json` and
 `t3 thread show THREAD_ID --messages 50 --json`. If the owner verifies no
 thread was created, or no delivery occurred, repair the exact entry and actual
 board status manually. Do not delete a mapping while a conversation may still
-own the work. A settled, archived, snoozed or pending-input conversation is
+own the work. Closed issues are cleaned only after fresh issue closure checks and a quiescent native thread with no active run, pending request, background task, open PR or active watcher. Unresolved reservations, unreadable threads and open issues retain their state. A reopened Ready issue whose state was cleaned may create a fresh conversation; the previous T3 conversation remains intact. A settled, archived, snoozed or pending-input conversation is
 not automatically woken; explicitly reopen/answer it first. Keep the native
 watcher enabled for the PR; it can stop on merge/close, user stop, exhaustion
 or read failure. Re-enable manually when required.
@@ -209,7 +226,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
 ## Setup and operation
 
-- Add the primary checkout to T3, then register it with the dispatcher. The host-local `work-item-dispatcher-registered-projects.json` lives beside the deployed workflow (normally `~/.t3/workflows/`). Each tick reads the explicit absolute-path allowlist, validates the native project via CLI, and reads `t3-workflow.json` only at registered roots. No folder scans, database access or direct MCP calls. The registry is independent of T3 add/remove/archive; update it explicitly when projects change.
+- Add the primary checkout to T3, then register it with the dispatcher. The host-local `work-item-dispatcher/projects.json` lives under the deployed workflow directory (normally `~/.t3/workflows/`). Each tick reads the explicit absolute-path allowlist, validates the native project via CLI, and reads `t3-workflow.json` only at registered roots. No folder scans, database access or direct MCP calls. The registry is independent of T3 add/remove/archive; update it explicitly when projects change.
 
   ```bash
   t3 workflow start work-item-dispatcher --input '{"addProject":"/path/to/project"}' --key "$(date +%s%N)"
@@ -238,7 +255,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   generated identity line from instruction files; the dispatcher now supplies
   it per new thread.
   The local T3 server must be reachable via its own `t3` CLI on PATH.
-- **Clean cutover:** stop automatic dispatch and drain all existing dispatcher runs before installing the new definition. Confirm there are no work items that still depend on prior thread mappings (including idle threads waiting for CI, review, or dependency resolution) and no unresolved delivery/launch reservations. Reconcile unfinished work manually before making it Ready. The dispatcher uses a fresh `work-item-dispatcher/` namespace; no previous mappings or cursors are read, migrated, or deleted. Keep the existing JSON project registry. GitHub data, conversations and worktrees are not modified by the cutover.
+- **Clean cutover:** stop automatic dispatch and drain all existing dispatcher runs before installing the new definition. Confirm there are no work items that still depend on prior thread mappings (including idle threads waiting for CI, review, or dependency resolution) and no unresolved delivery/launch reservations. Reconcile unfinished work manually before making it Ready. The dispatcher starts with fresh JSON state files; no previous native store mappings or cursors are read, migrated, or deleted. Register projects again in `work-item-dispatcher/projects.json` via the native workflow input, or populate that file manually. GitHub data, conversations and worktrees are not modified by the cutover.
 - No custom MCP transport or token is required. Register intended projects before enabling unattended dispatch.
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
   `t3 workflow start work-item-dispatcher --input '{}' --key "$(date +%s%N)"`. Verify a disposable
@@ -261,5 +278,5 @@ node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 Mocked tests cover metadata import and native dependency checks, persistent
 launch/resume, capacity, missing acknowledgement,
 replayed delivery, human/bot comment routing including linked PR reviews,
-pending input and idle reminder guards, explicit registry registration/removal, native CLI pending-question race with recovery, accepted queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
+pending input and idle reminder guards, explicit registry registration/removal, real temporary-directory JSON persistence, atomic write failure, malformed state, repository isolation, closed-issue cleanup and unresolved reservations, native CLI pending-question race with recovery, accepted queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
 native watcher identity and deployment-event integration are separate checks.

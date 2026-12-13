@@ -1,14 +1,18 @@
 // Mock the T3 v0.1.16 contract; real-server smoke testing is separate.
-import { readFileSync } from "node:fs";
-import { test } from "node:test";
+import { readFileSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { lstat, readFile, writeFile, rename, unlink, mkdir, readdir } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { isAbsolute } from "node:path";
-import { fileURLToPath } from "node:url";
+import { isAbsolute, dirname, join } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
 
 const source = readFileSync(new URL("../work-item-dispatcher.ts", import.meta.url), "utf8")
-  .replace(/^import .*;\n/gm, "").replace("import.meta.url", '"file:///mock-workflows/work-item-dispatcher.ts"');
+  .replace(/^import .*;\n/gm, "");
+const roots=[];
+after(()=>{for(const root of roots) rmSync(root,{recursive:true,force:true});});
 const op = f => (function* () { return yield f; })();
 async function run(gen) {
   let next = gen.next();
@@ -19,12 +23,28 @@ async function run(gen) {
   return next.value;
 }
 function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
-  const data = new Map(), defs = [], started = [], comments = [], commands = [], journal = new Map();
+  const defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
-  const registryFile = "/mock-workflows/work-item-dispatcher-registered-projects.json";
-  let registryData = {projects:[project]};
-  const tempFiles = new Map();
+  const root=mkdtempSync(join(tmpdir(),"dispatcher-test-"));
+  roots.push(root);
+  const registryFile=join(root,"work-item-dispatcher","projects.json");
+  const stateFile=(n,repo="test/repo")=>join(root,"work-item-dispatcher","state",...repo.split("/"),n+".json");
+  const setRegistry=value=>{
+    if(value===undefined) rmSync(registryFile,{force:true});
+    else {mkdirSync(dirname(registryFile),{recursive:true});writeFileSync(registryFile,JSON.stringify(value));}
+  };
+  const readState=n=>{
+    try{return JSON.parse(readFileSync(stateFile(n),"utf8"));}
+    catch(e){if(e.code==="ENOENT")return undefined;throw e;}
+  };
+  const setState=(n,value)=>{
+    mkdirSync(dirname(stateFile(n)),{recursive:true});
+    writeFileSync(stateFile(n),JSON.stringify(value));
+  };
+  setRegistry({projects:[project]});
+  const closedIssues=new Set();
+  let failStateRename=false;
   const configs = new Map([[project, {version:1,enabled:true}]]);
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
@@ -33,7 +53,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false;
   let readHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false;
   const issue = number => ({
-    id: "issue" + number, number, state: "OPEN", body: bodies.get(number) ?? "",
+    id: "issue" + number, number, state: closedIssues.has(number)?"CLOSED":"OPEN", body: bodies.get(number) ?? "",
     author: { login: authors.get(number) ?? actor.login }, editor: editors.has(number) ? { login: editors.get(number) } : null,
     lastEditedAt: editors.has(number) ? "now" : null, repository: { nameWithOwner: repo },
     subIssues: { totalCount: [...parents.values()].filter(id => id === "issue" + number).length },
@@ -50,20 +70,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
     pendingRequestCount:0,activeRunId:null,archived:false,settled:false,snoozed:false,
     pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[]});
-  const option = value => value === undefined ? { none: true } : { value };
-  const store = {
-    entry: key => ({
-      get: op(() => option(data.get(key))),
-      set: value => op(() => { data.set(key, value); }),
-      delete: op(() => { data.delete(key); }),
-      update: fn => op(() => {
-        const value = fn(option(data.get(key)));
-        if (value === undefined) data.delete(key); else data.set(key, value);
-        return option(value);
-      }),
-    }),
-    entries: prefix => op(() => [...data].filter(([key]) => key.startsWith(prefix)).map(([key, value]) => ({ key, value }))),
-  };
   const Schema = new Proxy({ Struct: fields => fields, Literal: (...values) => values }, {
     get: (target, key) => target[key] ?? (() => ({})),
   });
@@ -80,7 +86,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   });
   const T3 = {
     workflow: (name, opts, body) => { const def = { name, opts, body }; defs.push(def); return def; },
-    step, store, every: interval => ({ interval }),
+    step, every: interval => ({ interval }),
     subject: () => op(() => {}), title: () => op(() => {}),
     skip: reason => op(() => { throw Error("SKIP: " + reason); }),
     stop: reason => op(() => { throw Error("STOP: " + reason); }),
@@ -201,7 +207,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else value = { data: { node: { closed: false, items: {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
-    } else if (args[0] === "issue" && args[1] === "view") value = { state: "OPEN" };
+    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
     else if (args[0] === "api" && args.includes("--slurp")) {
       if(failComments) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
@@ -211,25 +217,27 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     if (value === undefined) throw Error("Unexpected command " + args[0]);
     return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
   };
-  const ctx = vm.createContext({ T3, Effect, Schema, Option: { isNone: x => !!x.none },
+  const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
-    URL, fileURLToPath, isAbsolute, randomUUID,
-    writeFile: async (p,v) => {tempFiles.set(p,v);},
-    rename: async (p,to) => {assert.equal(to,registryFile);registryData=JSON.parse(tempFiles.get(p));tempFiles.delete(p);},
-    unlink: async p => {tempFiles.delete(p);},
-    lstat: async p => {
-      if(p===registryFile && registryData!==undefined) return {isFile:()=>true,size:100};
-      if (!configs.has(p.replace(/\/t3-workflow\.json$/,""))) throw Object.assign(Error("missing"),{code:"ENOENT"});
+    URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
+    rename: async (from,to)=>{
+      if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
+      return rename(from,to);
+    },
+    lstat: async p=>{
+      if(p.startsWith(root+"/")) return lstat(p);
+      if(!configs.has(p.replace(/\/t3-workflow\.json$/,""))) throw Object.assign(Error("missing"),{code:"ENOENT"});
       return {isFile:()=>true,size:100};
     },
-    readFile: async p => JSON.stringify(p===registryFile ? registryData : configs.get(p.replace(/\/t3-workflow\.json$/,""))),
+    readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
+  vm.runInContext(source.replace("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,data,started,threads,sent,comments,commands,journal,configs,setRegistry: value=>{registryData=value;}, registry:()=>registryData,
+  return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: () => { failComments = true; }, failList: () => { failList = true; },
-    state: number=>data.get("work-item-dispatcher/test/repo/"+number),
+    state:readState,setState,stateFile,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
+    failStateRename:()=>{failStateRename=true;},
     tick:(id,input={})=>run(dispatcher.body(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
@@ -449,7 +457,7 @@ test("ambiguous queued message is never blindly resent",async()=>{
 test("reminders skip background tasks, open PR, snoozed thread and pending questions; cooldown applies",async()=>{
   const s=setup();await s.tick("first");
   const t=s.threads.get("thread1");
-  t.updatedAt="2020-01-01T00:00:00Z";s.state(42).lastReminderAt=0;
+  t.updatedAt="2020-01-01T00:00:00Z";s.setState(42,{...s.state(42),lastReminderAt:0});
   t.pendingBackgroundTasks=[{taskId:"task"}];
   await assert.rejects(s.tick("background"),/No actionable/);
   t.pendingBackgroundTasks=[];t.openPullRequestCount=1;
@@ -838,4 +846,67 @@ test("malformed registry and conflicting registration requests fail closed",asyn
   assert.equal((await s.tick("bad"))[0].error,"Invalid or unreadable project registry");
   assert.ok((await s.tick("both",{addProject:"/mock",removeProject:"/mock"}))[0].error);
   assert.equal(s.started.length,0);
+});
+
+test("JSON state uses independent repository-scoped paths",async()=>{
+  const s=setup();await s.tick("first");
+  const disk=JSON.parse(readFileSync(s.stateFile(42),"utf8"));
+  assert.equal(disk.threadId,"thread1");
+  assert.equal(disk.phase,"linked");
+  await s.api.writeState("another/repo",42,{...disk,threadId:"another-thread"});
+  assert.equal((await s.api.readState("another/repo",42)).threadId,"another-thread");
+  assert.equal((await s.api.readState("test/repo",42)).threadId,"thread1");
+  await assert.rejects(s.api.readState("../repo",42),/Invalid state repository/);
+});
+test("invalid JSON fails closed without overwriting state or claiming another item",async()=>{
+  const s=setup();await s.tick("first");
+  writeFileSync(s.stateFile(42),"{broken");
+  s.setReady([42,43]);
+  const result=await s.tick("corrupt");
+  assert.equal(result[0].error,"State lookup failed; inspect JSON files");
+  assert.equal(readFileSync(s.stateFile(42),"utf8"),"{broken");
+  assert.equal(s.started.length,1);
+  assert.equal(s.status(43),"Ready");
+});
+test("failed atomic reservation write does not claim or launch",async()=>{
+  const s=setup();s.failStateRename();
+  const result=await s.tick("failure");
+  assert.match(result[0].error,/Dispatch failed/);
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.started.length,0);
+  assert.equal(s.state(42),undefined);
+  assert.deepEqual(await readdir(dirname(s.stateFile(42))),[]);
+});
+test("closed state is removed only after thread is quiescent",async()=>{
+  const s=setup();await s.tick("first");s.closeIssue(42);
+  const t=s.threads.get("thread1");t.status="running";t.activeRunId="run";
+  await assert.rejects(s.tick("active"),/No actionable/);
+  assert.ok(s.state(42));
+  t.status="idle";t.activeRunId=null;t.pendingBackgroundTasks=[{taskId:"verify"}];
+  await assert.rejects(s.tick("verifying"),/No actionable/);
+  assert.ok(s.state(42));
+  t.pendingBackgroundTasks=[];
+  assert.equal((await s.tick("closed"))[0].event,"state-cleaned");
+  assert.equal(s.state(42),undefined);
+  assert.equal(s.threads.size,1);
+  s.reopenIssue(42);s.setStatus(42,"Ready");
+  await s.tick("reopened");
+  assert.equal(s.started.length,2);
+});
+test("closed issue retains unresolved delivery and launch reservations",async()=>{
+  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(true);
+  await s.tick("feedback");s.closeIssue(42);
+  assert.equal((await s.tick("closed"))[0].error,"delivery-recovery-required");
+  assert.ok(s.state(42).pendingDelivery);
+  const other=setup();other.failMutation();await other.tick("reserve");other.closeIssue(42);
+  assert.equal((await other.tick("closed"))[0].error,"launch-recovery-required");
+  assert.equal(other.state(42).phase,"launch-pending");
+});
+test("missing board item is not proof of closure",async()=>{
+  const s=setup();await s.tick("first");s.setReady([]);
+  await assert.rejects(s.tick("missing"),/No actionable/);
+  assert.ok(s.state(42));
+  s.closeIssue(42);
+  assert.equal((await s.tick("closed"))[0].event,"state-cleaned");
+  assert.equal(s.state(42),undefined);
 });
