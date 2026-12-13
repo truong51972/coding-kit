@@ -1,6 +1,6 @@
 ---
 name: github-agent-identity
-description: Use when a coding agent has a declared GitHub App identity or needs to configure, install, or troubleshoot it. Route Git commits, pushes, GitHub pull requests, issues, reviews and comments through the configured profile, never the human account.
+description: Use when a coding agent has a declared GitHub App identity or needs to configure, install, or troubleshoot it. Route repository writes through the configured profile and authorized Projects v2 operations through native gh.
 ---
 
 # GitHub Agent Identity
@@ -9,10 +9,11 @@ Read the identity alias from the explicit thread/task declaration, not from an a
 
 ## Daily operations
 
-- Use native Git for local read-only operations (status, diff, log). Use `gha PROFILE git` for commits and Git network operations. Use `gha PROFILE gh` for GitHub operations.
+- Use native Git for local read-only operations (status, diff, log). Use `gha PROFILE git` for commits and Git network operations. Use `gha PROFILE gh` for repository-scoped GitHub operations, including PRs, issues, comments, reviews, relationships and Actions.
+- Use native `gh project` or `gh api` for authorized Projects v2 operations only (item discovery, status, priority and other project fields). Use the existing user-authenticated CLI; verify the intended project, item, field and actual result. Personal Projects v2 are not repository-scoped. Do not use the user credential for repository mutations, even in a mixed GraphQL request.
 - Push explicitly before creating a PR, then use `gha PROFILE gh pr create --head BRANCH --base main --title TITLE --body BODY`. Use the actual target base, not necessarily main.
 - Use `-R OWNER/REPO` for GH outside a worktree. Git expects origin to identify one github.com repository. SSH origins are rewritten for the invocation only. Do not change the remote or shell configuration.
-- If a profile, executable, permission, or authentication is missing, report the blocker. Never silently switch to the user's Git or GH credentials, direct GitHub API/MCP or another identity. Do not print tokens or read PEM content into context. Do not attempt setup or installation without user authorization. This is routing guidance, not a sandbox; host integrations (e.g. Orca) may bypass it.
+- If a profile, executable, permission, or authentication is missing, report the blocker. Never fall back to the user's Git or GH credentials for repository writes, direct GitHub API/MCP or another identity. If native `gh` lacks Project access, report the failed transition and actual state; do not request or expose tokens or switch identities automatically. Do not print tokens or read PEM content into context. Do not attempt setup or installation without user authorization. This is routing guidance, not a sandbox; host integrations (e.g. Orca) may bypass it.
 
 ## Install / update
 
