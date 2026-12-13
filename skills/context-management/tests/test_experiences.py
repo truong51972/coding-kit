@@ -157,7 +157,7 @@ class ExperienceTests(unittest.TestCase):
             "<!-- context-management:start -->\n## Context Management\n### Startup\n### Context Index\n### Project Working Conventions\n<!-- context-management:end -->\n")
         from importlib.util import spec_from_file_location, module_from_spec
         spec = spec_from_file_location("context_provider",
-                                       SKILL / "hooks/context_provider.py")
+                                       SKILL / "scripts/context_provider.py")
         provider = module_from_spec(spec)
         spec.loader.exec_module(provider)
         output = provider._claude_codex({
