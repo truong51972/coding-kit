@@ -36,7 +36,7 @@ Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start 
 | Issue feedback | Dispatcher forwards new trusted human comment links |
 | PR general comments / inline feedback / submitted reviews | Dispatcher forwards trusted human links when native T3 uses the human account |
 | CI, head changes, conflict, PR merge/close | Native PR watcher (ask agent to watch until merged) |
-| Idle work in progress | Dispatcher recovery after ten minutes: no PR, draft PR, missing watcher, or ready PR with settled/failed/missing checks or actionable conflict/review feedback. Suppress healthy pending CI, live runs, background work, user input and explicit stops. |
+| Idle work in progress | Generic dispatcher check-in after ten minutes of quiescence, regardless of PR state or watcher. Suppress live runs, known background work, user input, archived/settled/snoozed threads and cancelled turns. |
 | Closed issue | Remove JSON state only after confirmed closure, quiescent thread and no unresolved reservation |
 | Archived/missing board item | Stop routine routing; retain state unless closure is independently verified |
 | Lost start or send acknowledgement | Reconcile; never blindly launch/send twice |
@@ -130,11 +130,14 @@ board status manually. Do not delete a mapping while a conversation may still
 own the work. Closed issues are cleaned only after fresh issue closure checks and a quiescent native thread with no active run, pending request, background task, open PR or active watcher. Unresolved reservations, unreadable threads and open issues retain their state. A reopened Ready issue whose state was cleaned may create a fresh conversation; the previous T3 conversation remains intact. A settled, archived, snoozed or pending-input conversation is
 not automatically woken; explicitly reopen/answer it first. Keep the native
 watcher enabled for ready PRs; it can stop on merge/close, user stop, exhaustion
-or read failure. In Progress recovery reads live GitHub PR state/check rollup and
-sends a reconciliation notification to the same quiescent thread after the threshold.
-It does not promote PRs or change board status itself. T3 v0.1.16 watcher-only
-Waiting is distinct from a live run or pending input; unknown/multiple links
-are not guessed. The agent verifies project gates before changing status.
+or read failure. In Progress recovery sends a generic check-in to the same
+quiescent thread after the threshold (and not more often than that threshold).
+It does not inspect PR/check state or external jobs, promote PRs, or change
+board status itself. T3 v0.1.16 Waiting can be quiescent even with a native
+watch; active runs, known background work and pending input remain excluded.
+The agent reconciles its actual work, including CI, external builds or training,
+and verifies project gates before changing status. A valid external wait can
+continue after the check-in.
 
 ## Backlog Properties sync
 

@@ -814,76 +814,34 @@ async function readThread(reg, threadId, messages = 0) {
     throw new Error("Unexpected native thread response");
   return result;
 }
-// T3 v0.1.16 exposes watcher links independently of run status. Only treat
-// Waiting as sendable when an explicit PR watch is the sole known wait.
-function watcherOnlyWait(t) {
+// T3 v0.1.16 exposes active runs and native background work independently
+// of the Waiting label. A quiescent wait can receive a new turn; do not
+// infer its cause from PR links or inspect external jobs here.
+function quiescentWait(t) {
   return t.status === "waiting" && t.activeRunId === null &&
-    !(t.pendingBackgroundTasks ?? []).length &&
-    (t.pullRequests ?? []).some(p => p.watching === true);
+    !(t.pendingBackgroundTasks ?? []).length;
 }
 function canSend(t) {
   return !t.archived && !t.settled && !t.snoozed && !t.blockedOnThreadWait &&
     t.pendingRequestCount === 0 && (["idle", "completed", "failed", "cancelled", "interrupted", "preparing", "starting", "running", "queued"].includes(t.status) ||
-      watcherOnlyWait(t));
+      quiescentWait(t));
 }
 function canRemind(t) {
   // Cancelled may be an explicit user stop. Do not automatically restart it.
   return canSend(t) && (["idle", "completed", "failed", "interrupted"].includes(t.status) ||
-      watcherOnlyWait(t)) &&
+      quiescentWait(t)) &&
     t.activeRunId === null && !(t.pendingBackgroundTasks ?? []).length;
 }
-// Read only the native-linked PR, never discover or guess a competing request.
-// T3's CLI preview has no draft/check fields, so query the live GitHub head.
-async function recoveryReason(reg,t) {
-  const links = [...(t.pullRequests ?? []), ...(t.linkedPullRequest ? [t.linkedPullRequest] : [])];
-  const open = (t.pullRequests ?? []).filter(p => !p.state || norm(p.state) === "open");
-  const candidates = links.filter(p => (!p.state || norm(p.state) === "open") &&
-    norm(p.repository) === norm(reg.repo) && validNumber(p.number) &&
-    norm(p.url) === norm("https://github.com/" + reg.repo + "/pull/" + p.number));
-  const numbers = [...new Set(candidates.map(p => p.number))];
-  if (!numbers.length) {
-    return links.length === 0 && (t.openPullRequestCount ?? 0) === 0
-      ? "no linked open change request" : null;
-  }
-  if (numbers.length !== 1 || (t.openPullRequestCount ?? 0) > 1 ||
-      open.some(p => !candidates.includes(p))) return null;
-  const number = numbers[0];
-  const pr = await gh(["pr","view",String(number),"--repo",reg.repo,"--json",
-    "number,url,state,isDraft,headRefOid,statusCheckRollup,mergeable,reviewDecision"]);
-  if (pr.number !== number || norm(pr.url) !== norm("https://github.com/"+reg.repo+"/pull/"+number) ||
-      !["OPEN","CLOSED","MERGED"].includes(pr.state) || typeof pr.isDraft !== "boolean" ||
-      typeof pr.headRefOid !== "string" || !pr.headRefOid || !Array.isArray(pr.statusCheckRollup))
-    return null;
-  if (pr.state !== "OPEN") return "linked PR is " + norm(pr.state) + "; reconcile lifecycle";
-  if (pr.isDraft) return "linked PR is still draft; continue implementation or report a genuine blocker";
-  const watching = candidates.some(p => p.watching === true);
-  if (!watching) return "ready PR has no active native watcher; reconcile validation and restore watching if needed";
-  if (pr.mergeable === "CONFLICTING" || pr.reviewDecision === "CHANGES_REQUESTED")
-    return "ready PR has actionable conflict or review feedback";
-  const checks = pr.statusCheckRollup;
-  const pending = check => check.__typename === "CheckRun"
-    ? ["QUEUED","IN_PROGRESS","WAITING","PENDING","REQUESTED"].includes(check.status)
-    : check.__typename === "StatusContext" && ["PENDING","EXPECTED"].includes(check.state);
-  const successful = check => check.__typename === "CheckRun"
-    ? check.status === "COMPLETED" && ["SUCCESS","NEUTRAL","SKIPPED"].includes(check.conclusion)
-    : check.__typename === "StatusContext" && check.state === "SUCCESS";
-  // Only suppress recovery for a genuinely pending watcher with no known
-  // failures/holds/unknown checks. Never infer that all required CI passed.
-  if (checks.some(pending) && checks.every(c => pending(c) || successful(c))) return null;
-  return checks.length ? "ready PR checks are no longer solely pending; verify current required gates and reconcile work-item status"
-    : "ready PR has no reported checks; verify expected validation and reconcile work-item status";
-}
-async function dueRecovery(reg,state,t,now) {
+function dueRecovery(reg,state,t,now) {
   const updated = Date.parse(t.updatedAt);
-  if (!canRemind(t) || policy(reg).reminderMs <= 0 || !Number.isFinite(updated) ||
-      now - Math.max(updated,state.lastReminderAt) < policy(reg).reminderMs) return null;
-  return recoveryReason(reg,t);
+  return canRemind(t) && policy(reg).reminderMs > 0 && Number.isFinite(updated) &&
+    now - Math.max(updated,state.lastReminderAt) >= policy(reg).reminderMs;
 }
 async function recoveryStillDue(reg,state,t) {
   const item = await readItem(reg,state.itemId);
   if (item.isArchived || item.content?.state !== "OPEN" || !managedItem(reg,item) ||
       item.content.number !== state.issueNumber || norm(statusOf(item)) !== norm(policy(reg).inProgressStatus)) return false;
-  return Boolean(await dueRecovery(reg,state,t,Date.now()));
+  return dueRecovery(reg,state,t,Date.now());
 }
 async function paginatedComments(path) {
   const result = await gh(["api", "--paginate", "--slurp", path + "?per_page=100"]);
@@ -1150,10 +1108,9 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
         patch:{prSeen:[...(state.prSeen??[]),...feedback.map(e=>e.key)],lastReminderAt:now},
         message:"New pull request feedback (may overlap native watcher events):\n"+feedback.map(e=>e.url).join("\n")});
     }
-    if (norm(status) === norm(policy(reg).inProgressStatus)) {
-      const reason = yield* io(()=>dueRecovery(reg,state,t,now),"Check idle work-item recovery");
-      if (reason) return yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
-        message:"Idle recovery: "+reason+". Follow the agentic-sdlc skill: reconcile the latest work item, PR and current-head validation; continue implementation or synchronize In Review/Blocked when justified. Do not wait on an incomplete draft or infer success from skipped/missing checks."});
+    if (norm(status) === norm(policy(reg).inProgressStatus) && dueRecovery(reg,state,t,now)) {
+      return yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
+        message:"Idle check-in: reconcile the current work item and any outstanding work or external waits. Follow the agentic-sdlc skill; continue authorized work, retain a justified wait, or synchronize the appropriate lifecycle state. Report evidence and the next action."});
     }
     return "unchanged";
   });
