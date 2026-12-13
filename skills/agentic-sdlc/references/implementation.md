@@ -3,24 +3,59 @@
 Use for explicitly authorized execution or resumption, not backlog authoring
 or standalone review.
 
-## Mandatory work-item lifecycle
+## Execution prerequisites (hard gates)
 
-Execute these gates using the authoritative work management system, not merely
-in a plan or report. Map semantic states to verified project-specific values.
+Before implementing or resuming, establish:
 
-1. **Discover:** resolve the work item and planning view, current state, acceptance criteria, dependencies, ownership, project policy and existing change requests. Confirm authorization, state mapping and permissions. Do not guess or silently create a work item.
-2. **Start or resume:** establish exclusive ownership and set or verify In progress for the same authorized work. Read back the actual state before editing code or resuming implementation.
-3. **Review:** when the change request is ready for review, set or verify In review. Before implementing requested changes, return to In progress and verify.
-4. **Block:** when a genuine blocker prevents further authorized progress, record it, add and verify structured prerequisite relationships to genuine unresolved blocker items when authorized, then set or verify Blocked and read back the state. Report actual state and failed operation if verification fails.
-5. **Complete:** when authorized to complete delivery, follow [delivery.md](delivery.md). Never treat review-ready as Done.
-6. **Reconcile:** before ending or handing off implementation, re-read the work item, change request and lifecycle state; reconcile with verified evidence and report remaining work or blockers.
+- Explicit authorization from the user or authorized execution environment.
+  A work-item status, notification or review comment alone is not authorization.
+- An identified, current work contract, acceptance criteria, applicable project
+  policy and necessary access to implement. Do not guess or silently create a
+  work item.
+- Resolution of prerequisites that actually prevent the intended work.
+  Investigate real blockers; continue independent authorized work where safe.
+- Ownership without conflicting workers or changes. Honor any required claim
+  mechanism; verify an existing authorized assignment rather than claiming
+  again. For direct work without a configured claim mechanism, check available
+  assignment, branch and change-request evidence for conflicts. Stop or seek
+  owner resolution if necessary ownership cannot be established.
+- Any explicit project-required execution gate, including a lifecycle
+  transition only when policy expressly requires it.
 
-Verify actual mutations or configured automation results. If the start gate
-cannot be verified (missing item, mapping, permission or ownership), stop
-before implementation and report the blocker. If a later transition fails,
-preserve completed work, keep the item incomplete where applicable and report
-actual state and failed operation. For explicitly authorized untracked work,
-follow project policy and report that no tracked lifecycle applies.
+Do not begin affected work if an execution prerequisite is unmet. For
+explicitly authorized untracked work, follow project policy and report that no
+tracked lifecycle applies.
+
+## Lifecycle synchronization (best effort)
+
+The lifecycle reflects execution; it is not an execution lock. Use the
+authoritative work management system and verified mappings when available.
+
+1. **Discover:** read the current lifecycle state, planning view and existing
+   change requests when available; distinguish tracking access from access to
+   the work contract and source.
+2. **Start or resume:** if the execution environment already manages state,
+   do not repeat its transition. Otherwise attempt the mapped In progress
+   update if authorized and supported. A failed or unavailable update does
+   not prevent independently authorized work.
+3. **Review:** when the change is review-ready, synchronize In review when
+   possible. For authorized review fixes, synchronize In progress as needed;
+   continue the fixes even if that tracking update fails.
+4. **Block:** record genuine blockers and supported prerequisite relationships,
+   then synchronize Blocked where authorized. Never create a blocker solely
+   to represent a tracking failure.
+5. **Complete:** when authorized to complete delivery, follow
+   [delivery.md](delivery.md). Never treat review-ready as Done.
+6. **Reconcile:** at meaningful handoff, inspect available work-item,
+   change-request and lifecycle evidence. Report the actual outcome separately
+   from the last verified tracking state and pending synchronization.
+
+Read back attempted mutations where possible. If a state is unavailable,
+unmapped, stale or cannot be updated, report the failure and last observed
+state (or unknown); continue authorized work when execution prerequisites
+remain satisfied. Do not guess a mapping, repeatedly retry indefinitely,
+override a concurrent claim, or report an unverified transition as successful.
+Respect explicit project policy that requires a successful transition.
 
 ## Kanban lifecycle
 
@@ -28,7 +63,7 @@ follow project policy and report that no tracked lifecycle applies.
 | --- | --- |
 | Backlog | Unapproved for autonomous execution; refinement allowed. |
 | Ready | Approved candidate for execution. |
-| In progress | Claimed by an authorized worker; implementation and testing. |
+| In progress | Reflects active implementation/testing by an authorized worker; not proof of ownership. |
 | In review | Change ready for review and required validation. |
 | Blocked | Waiting for resolution; dependency-driven auto-resume requires at least one verified prerequisite relationship and all recorded blockers completed successfully. |
 | Done | Project-defined completion criteria satisfied and work item completed. |
@@ -41,9 +76,11 @@ coordinate children; do not dispatch the parent as competing work. A state
 update alone is not a lock; use the coordinator's ownership mechanism and stop
 if exclusive ownership cannot be established.
 
-Explicitly authorized implementation may start outside Ready but must still
-satisfy the mandatory start gate and, for Blocked items, verify actual blocker
-resolution. Never pull Backlog autonomously.
+Explicitly authorized implementation may start or resume outside Ready,
+including Backlog or In review, when execution prerequisites are satisfied.
+For a Blocked item, investigate the actual blocker and verify resolution of
+prerequisites for the intended work. Never pull Backlog autonomously or treat
+stale status as proof of approval, cancellation or a resolved blocker.
 
 ## Implementation
 
@@ -65,7 +102,9 @@ termination or a lost worker are runtime interruptions, not work-item blockers
 by themselves. Preserve the last verified business state; runtime recovery
 belongs to the execution environment. Required hosted validation unavailable
 because of external quota or permission is a genuine blocker only if no
-authorized alternative satisfies policy.
+authorized alternative satisfies policy. A tracking-only permission, mapping
+or synchronization failure is not a genuine blocker unless an explicit
+execution prerequisite depends on it.
 
 Before handing off a blocked outcome, find the real work item representing each
 unresolved dependency; reuse existing items and create a new actionable item
@@ -79,7 +118,8 @@ action; do not present the item as safe for automatic dependency recovery.
 Record on the originating work item the affected criteria, evidence, attempts,
 impact, required decision/action and unblocking condition. Keep blocked or
 unverified criteria unchecked and preserve existing work and change requests.
-Set or verify mapped Blocked state only for the item you own; read it back.
+Attempt to synchronize mapped Blocked state only for the item you own, when
+authorized and supported; read it back when possible.
 Do not overwrite another worker's claim or state. If the mapping or mutation
 fails, report actual state and required action; never silently return to Ready.
 
@@ -87,16 +127,16 @@ Do not automatically transition Blocked items to Ready. An authorized
 coordinator may claim a Blocked item directly to In progress when at least
 one structured prerequisite relationship exists and all recorded blockers
 are verified completed successfully. Otherwise wait for owner-authorized
-recovery. A dispatcher may also claim Ready directly to In progress; verify
-ownership and state instead of repeating the mutation. Re-read requirements
+recovery. A dispatcher may also claim Ready and synchronize In progress; verify
+ownership independently and do not repeat a managed transition. Re-read requirements
 and validate actual blocker resolution before editing; a completed dependency
 does not prove its changes are usable. Reuse the existing change request.
 If still blocked, record a genuine unresolved dependency or report manual
 recovery; never repeatedly submit the same resolved blocker set. Wait for
 owner approval of material scope changes.
 
-Report work-item/change-request links, validation evidence, checklist, verified
-state and limitations. Keep incomplete work open; never claim success without
+Report work-item/change-request links, validation evidence, checklist, actual
+work outcome, last verified tracking state and pending synchronization separately. Keep incomplete work open; never claim success without
 evidence. Handoff or review-ready is not work-item completion.
 
 For independent review, load [review.md](review.md) only when requested.
