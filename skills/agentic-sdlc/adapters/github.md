@@ -1,29 +1,17 @@
-# GitHub work management mapping
+# GitHub mapping
 
-Load only when repository policy or verified task context identifies GitHub as
-the relevant work management or change-review platform. Discover actual board
-membership, field IDs/options, statuses, capabilities and automation; never
-assume a particular board, authentication mechanism or coordinator exists.
+Discover repository, Projects v2 board, field IDs/options and automation.
 
-| SDLC concept | GitHub representation |
+| Concept | Representation |
 | --- | --- |
-| Work item / work contract | Issue |
-| Planning and execution view | Projects v2 item |
-| Work item type | Enabled Issue Type (e.g. Feature, Task, Bug) |
-| Priority | Configured Project Priority field |
-| Lifecycle state | Configured Project Status field |
+| Work item | Issue |
+| Planning view | Projects v2 item |
+| Type / priority | Enabled Issue Type / Project Priority |
+| Lifecycle | Project Status (Ready may be Todo) |
 | Prerequisite / inverse | Blocked by / Blocking |
-| Parent / child | Parent issue / Sub-issues |
+| Hierarchy | Parent issue / Sub-issues |
 | Change request | Pull request (PR) |
-| Completion | Issue closed as completed and mapped Done state verified |
-
-Use actual repository mappings for Backlog, Ready (or Todo), In progress,
-In review, Blocked and Done. A board update is not an exclusive claim.
-Verify native changes or configured synchronization by reading back the issue,
-project item, relationships and PR as applicable. Missing board membership,
-status mapping or Project status-write access alone does not stop authorized
-implementation or delivery; report tracking synchronization separately. Honor
-explicit project gates and verify real dependencies and ownership independently.
+| Completion | Issue closed as completed; mapped Done |
 
 ## Backlog metadata import
 
@@ -69,19 +57,6 @@ resolved; a tracking-only import failure is reported separately. If the issue is
 the registered board, arrange for it to be added through native automation or
 an authorized user. Keep new items in Backlog until approved.
 
-## Change linkage and completion
+## Change linkage
 
-Use `Closes #N` only when closure on merge is permitted and all required
-pre-merge criteria are verified; otherwise use `Refs #N` and identify
-remaining criteria. Reevaluate on PR updates and verify native closing linkage
-when applicable. Where post-merge or deployment acceptance is required, keep
-the issue open until those gates are satisfied.
-
-For dependency-driven recovery, verify at least one native Blocked by
-relationship exists and every referenced blocker is closed as completed,
-not closed for another reason. Confirm actual blocker resolution and ownership
-before implementing. Do not substitute mentions in comments for native
-relationships or manufacture blocker issues.
-
-This mapping does not grant permissions or define authentication, scheduling,
-claim implementation, retries or notification mechanisms.
+Use `Closes #N` only under the core automatic-completion conditions; otherwise `Refs #N`. Recheck closing linkage after PR updates. For recovery, native Blocked by relationships must target issues closed as completed, not other closure reasons.
