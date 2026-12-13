@@ -89,8 +89,20 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 720,
-          "default": 6
+          "deprecated": true
+        },
+        "idleReminderMinutes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 43200,
+          "default": 10
         }
+      },
+      "not": {
+        "required": [
+          "idleReminderHours",
+          "idleReminderMinutes"
+        ]
       }
     }
   },

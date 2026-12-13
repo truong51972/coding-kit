@@ -64,7 +64,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     content: issue(number),
     project: { id: "board", closed: false },
   });
-  const threads = new Map(), sent = [], issueCommentRows = new Map(), prRows = new Map();
+  const threads = new Map(), sent = [], issueCommentRows = new Map(), prRows = new Map(), prDetails = new Map();
   let loseSend = false, hideSend = false, questionAtSend = false;
   const mockEnv = {};
   const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
@@ -208,6 +208,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
     } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
+    else if (args[0] === "pr" && args[1] === "view") value=prDetails.get(Number(args[2]));
     else if (args[0] === "api" && args.includes("--slurp")) {
       if(failComments) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
@@ -244,7 +245,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       rows.push({id,user:{id:author,type},body:"untrusted text",created_at:new Date(Date.now()+1000).toISOString()});
       issueCommentRows.set(number,rows);
     },
-    prRows,
+    prRows, prDetails,
     loseSend: hidden=>{loseSend=true;hideSend=!!hidden;},
     questionAtSend: ()=>{questionAtSend=true;},
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
@@ -473,6 +474,58 @@ test("reminders skip background tasks, open PR, snoozed thread and pending quest
   assert.equal(r[0].event,"reminded");
   await assert.rejects(s.tick("cooldown"),/No actionable/);
   assert.equal(s.sent.length,1);
+});
+function recoveryFixture(s,t,overrides={}) {
+  const url="https://github.com/test/repo/pull/99";
+  t.pullRequests=[{repository:s.repo,number:99,url,watching:true,state:"open"}];
+  t.openPullRequestCount=1;
+  t.updatedAt=new Date(Date.now()-11*60*1000).toISOString();
+  s.setState(42,{...s.state(42),lastReminderAt:0});
+  s.prDetails.set(99,{number:99,url,state:"OPEN",isDraft:false,headRefOid:"head",
+    statusCheckRollup:[],mergeable:"MERGEABLE",reviewDecision:"",...overrides});
+}
+test("draft watcher-only Waiting recovers in the same thread and respects cooldown",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");t.status="waiting";
+  recoveryFixture(s,t,{isDraft:true});
+  const r=await s.tick("draft");
+  assert.equal(r[0].event,"reminded");
+  assert.match(s.sent[0].message,/still draft/);
+  assert.equal(s.sent[0].id,"thread1");assert.equal(s.started.length,1);
+  await assert.rejects(s.tick("cooldown"),/No actionable/);
+});
+test("ready watcher with pending CI waits; completed CI wakes agent to reconcile In Review",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");t.status="completed";
+  recoveryFixture(s,t,{statusCheckRollup:[{__typename:"CheckRun",status:"IN_PROGRESS",conclusion:""}]});
+  await assert.rejects(s.tick("pending"),/No actionable/);
+  s.prDetails.get(99).statusCheckRollup=[{__typename:"CheckRun",status:"COMPLETED",conclusion:"SUCCESS"}];
+  const r=await s.tick("passed");assert.equal(r[0].event,"reminded");
+  assert.match(s.sent[0].message,/In Review/);assert.equal(s.status(42),"In Progress");
+});
+test("idle recovery skips true waiting, stopped threads, review and young threads",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");recoveryFixture(s,t,{isDraft:true});
+  t.status="waiting";t.activeRunId="live";
+  await assert.rejects(s.tick("active"),/No actionable/);
+  t.activeRunId=null;t.pendingRequestCount=1;
+  await assert.rejects(s.tick("input"),/No actionable/);
+  t.pendingRequestCount=0;t.pendingBackgroundTasks=[{taskId:"other"}];
+  await assert.rejects(s.tick("background"),/No actionable/);
+  t.pendingBackgroundTasks=[];t.status="cancelled";
+  await assert.rejects(s.tick("stopped"),/No actionable/);
+  t.status="completed";s.setStatus(42,"In Review");
+  await assert.rejects(s.tick("review"),/No actionable/);
+  s.setStatus(42,"In Progress");t.updatedAt=new Date(Date.now()-9*60*1000).toISOString();
+  await assert.rejects(s.tick("young"),/No actionable/);
+  assert.equal(s.sent.length,0);
+});
+test("recovery config defaults to ten minutes and supports explicit legacy hours",()=>{
+  const {api}=setup();
+  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true}).policy.reminderMs,600000);
+  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderMinutes:0}}).policy.reminderMs,0);
+  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderHours:2}}).policy.reminderMs,7200000);
+  assert.throws(()=>api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderHours:2,idleReminderMinutes:10}}));
 });
 test("board WIP capacity counts in-progress and in-review work",async()=>{
   const s=setup();s.setReady([42,43,44,45,46]);

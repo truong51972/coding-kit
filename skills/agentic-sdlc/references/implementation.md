@@ -10,9 +10,12 @@ Verify existing assignment/claim and check workers, branches and change requests
 
 - Read current discussions and owning source; preserve scope.
 - Require one tracked implementation item per active change request and vice versa. Inspect existing native links and reuse the intended request for all fixes. Replace an abandoned, unmerged request only after confirming it is inactive; preserve history. Verify repository, branch, remote, base and head. No force-push, default-branch push or retarget without authorization.
-- Implement, test, self-review and push to the authorized head. Update acceptance checklist only from verified evidence; distinguish change-head, merged, deployed and operator validation.
+- Open or reuse the single change request as a draft once there is a pushable head, where the platform supports drafts. Keep implementing, testing, self-reviewing and pushing to that head; opening a draft is not a handoff or a reason to wait for hosted checks. Update acceptance checklist only from verified evidence; distinguish change-head, merged, deployed and operator validation.
 - Establish and read back the native closing relationship when opening or reusing the request; verify exactly the intended item and no competing active request. Plain mentions are not linkage. Recheck after updates affecting linkage or target. If unavailable, report the missing capability and resolve before delivery; do not silently substitute references or block otherwise authorized coding. Follow [delivery.md](delivery.md) for merge acceptance.
-- At handoff, reconcile available item/change evidence, checklist and tracking state. Review-ready is not completion.
+- Complete implementation and applicable local validation (including local CI where defined) before marking the request ready. Do not promote an incomplete draft or treat skipped draft checks as passed.
+- After marking ready, verify the applicable hosted gates on the current revision. If a native watcher is available, enable it now and wait without polling while checks are genuinely pending; otherwise use the project-approved validation path. Fix actionable failures while retaining In Progress, then revalidate. Move the item to In Review only after required pre-review validation is satisfied (including hosted CI when required); a ready PR alone is insufficient. No required hosted checks is acceptable only when verified against project policy.
+- Do not voluntarily end implementation in In Progress except for an actual event-driven wait on pending validation with a verified continuation path. Continue remaining work, transition to In Review when the gate passes, or transition to Blocked for a genuine blocker. Runtime interruption is not a voluntary handoff or a fabricated blocker; preserve last verified state for recovery.
+- On actionable review feedback or a new revision that invalidates validation, return to In Progress, reuse the same request, and revalidate before restoring In Review. At handoff, reconcile item/change evidence, checklist and tracking state. Review-ready is not completion.
 
 ## Lifecycle
 
@@ -22,8 +25,8 @@ Read available state and planning view; synchronize mapped states per shared pri
 | --- | --- |
 | Backlog | Not approved for autonomous execution |
 | Ready | Approved candidate |
-| In progress | Implementation/resume, including authorized review fixes |
-| In review | Change ready for review/validation |
+| In progress | Implementation/resume, authorized review fixes and pre-review validation |
+| In review | Implementation complete and applicable pre-review gates satisfied; awaiting review/merge |
 | Blocked | Genuine blocker |
 | Done | Verified completion per delivery |
 

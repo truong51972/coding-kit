@@ -28,7 +28,7 @@ flowchart TD
 One short-lived dispatcher, no worker agent workflow, no structured result schema,
 no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
 subagents, worktree setup, permissions and native watcher behavior remain native.
-Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start idle threads, queue active turns, never explicitly steer. Messages use a single XML envelope (`<workflow-message source="work-item-dispatcher" event-id="..." event-type="...">...</workflow-message>`) with escaped content. A native PR watcher stays responsible for CI/conflicts/merge. Check for pending input before reservation and immediately before send. T3 v0.1.16 can still answer a question that appears in the final race window; an `answered` acknowledgement is treated as a recovery-required failure, not a successful event, and is never retried blindly. XML is provenance guidance, not authentication or a guard against this race.
+Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start idle threads, queue active turns, never explicitly steer. Messages use a single XML envelope (`<workflow-message source="work-item-dispatcher" event-id="..." event-type="...">...</workflow-message>`) with escaped content. A native PR watcher stays responsible for CI/conflicts/merge after the agent marks the change ready; idle recovery reconciles lost or unhandled lifecycle events without mutating the board itself. Check for pending input before reservation and immediately before send. T3 v0.1.16 can still answer a question that appears in the final race window; an `answered` acknowledgement is treated as a recovery-required failure, not a successful event, and is never retried blindly. XML is provenance guidance, not authentication or a guard against this race.
 
 | Event | Owner / behavior |
 | --- | --- |
@@ -36,7 +36,7 @@ Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start 
 | Issue feedback | Dispatcher forwards new trusted human comment links |
 | PR general comments / inline feedback / submitted reviews | Dispatcher forwards trusted human links when native T3 uses the human account |
 | CI, head changes, conflict, PR merge/close | Native PR watcher (ask agent to watch until merged) |
-| Idle work in progress | Dispatcher reminder after six hours, only with no active run, pending request, background task, open PR or active watcher |
+| Idle work in progress | Dispatcher recovery after ten minutes: no PR, draft PR, missing watcher, or ready PR with settled/failed/missing checks or actionable conflict/review feedback. Suppress healthy pending CI, live runs, background work, user input and explicit stops. |
 | Closed issue | Remove JSON state only after confirmed closure, quiescent thread and no unresolved reservation |
 | Archived/missing board item | Stop routine routing; retain state unless closure is independently verified |
 | Lost start or send acknowledgement | Reconcile; never blindly launch/send twice |
@@ -55,7 +55,7 @@ and local GHA profile `soren` before enabling unattended dispatch. The initial
 brief declares identity from `CONFIG.agentName` and `CONFIG.agentProfile`,
 references that skill and [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md),
 and provides the issue URL, verified claim and project-specific status mapping.
-Only T3-specific instructions (native PR watcher, normal idle turns and XML
+Only T3-specific instructions (native PR watcher after ready-for-review, normal CI waits and XML
 notification semantics) are included. The skills own permission routing and SDLC
 rules; repository instructions own local policy. Ensure both skills are available
 in the agent's environment.
@@ -129,8 +129,12 @@ thread was created, or no delivery occurred, repair the exact entry and actual
 board status manually. Do not delete a mapping while a conversation may still
 own the work. Closed issues are cleaned only after fresh issue closure checks and a quiescent native thread with no active run, pending request, background task, open PR or active watcher. Unresolved reservations, unreadable threads and open issues retain their state. A reopened Ready issue whose state was cleaned may create a fresh conversation; the previous T3 conversation remains intact. A settled, archived, snoozed or pending-input conversation is
 not automatically woken; explicitly reopen/answer it first. Keep the native
-watcher enabled for the PR; it can stop on merge/close, user stop, exhaustion
-or read failure. Re-enable manually when required.
+watcher enabled for ready PRs; it can stop on merge/close, user stop, exhaustion
+or read failure. In Progress recovery reads live GitHub PR state/check rollup and
+sends a reconciliation notification to the same quiescent thread after the threshold.
+It does not promote PRs or change board status itself. T3 v0.1.16 watcher-only
+Waiting is distinct from a live run or pending input; unknown/multiple links
+are not guessed. The agent verifies project gates before changing status.
 
 ## Backlog Properties sync
 
@@ -253,7 +257,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   }
   ```
 
-  Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderHours` (0 disables reminders). Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
+  Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderMinutes` (default 10; 0 disables recovery). Existing explicit `idleReminderHours` is supported as a deprecated alternative; specifying both is invalid. Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
 - The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling.
 - Sync each intended repository config to its local T3 checkout; register each intended primary checkout.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
