@@ -91,11 +91,9 @@ false-positive when progress is not measurable. It never blocks a tool call,
 makes an LLM call, or writes a durable experience. State stays in
 `$XDG_STATE_HOME/coding-kit/experience-guard/` (default ~/.local/state).
 
-For Claude Code only, enable its post-tool hook with the **shared** installer:
-
-```sh
-python3 /path/to/context-management/scripts/hook_ops.py claude install --with-failure-guard
-```
+For Claude Code only, opt in to the Bash-filtered post-tool observer in the
+canonical Rulesync source and regenerate. See [hooks.md](hooks.md) for the
+exact registration guidance.
 
 The standard Codex/Claude SessionStart and SubagentStart hooks remain identical.
 There is **no** eager experience injection. Hosts without compatible
