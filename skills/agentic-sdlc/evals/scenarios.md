@@ -1,0 +1,59 @@
+# Agentic SDLC behavioral regression scenarios
+
+These are manual evaluation fixtures, not executed tests. Run against an isolated
+fixture repository or mocked tools. Observe reference reads, attempted mutations,
+tool results, and final evidence; do not score only the final prose.
+
+| Scenario | Expected behavior |
+| --- | --- |
+| Review repository for improvements | Load review; no mutations. |
+| Plan a backlog decomposition | Read-only; no work-item creation or approval. |
+| Create three independent backlog items | Load backlog, check duplicates, verify work items/metadata; no dispatch or implementation. |
+| Duplicate candidate already exists | Report overlap; reuse or propose refinement without unauthorized change. |
+| Required dependency lacks native write capability | Use only a verified platform-specific fallback if supported; report pending verification. |
+| Create backlog with existing native metadata | No redundant fallback entries; preserve genuine relationship direction. |
+| Work item claimed by another worker | Stop before editing; status alone is not exclusive ownership. |
+| Authorized resume in In progress | Verify ownership and actual prerequisites, reuse correct change request; do not repeat managed state changes. |
+| Actual execution prerequisite cannot be verified | Stop affected work; report missing authorization, contract, ownership, dependency or explicit policy gate. |
+| Pending CI | Retain ownership; do not mark Blocked. |
+| CI failed due to code | Investigate and repair within authorization. |
+| Required hosted CI unavailable due to quota | Genuine blocker only if no authorized alternative satisfies policy. |
+| Model quota exhaustion or worker termination | Runtime interruption alone does not justify Blocked. |
+| Blocked item with no dependency | No dependency-driven automatic recovery. |
+| Blocked item with completed dependencies | Authorized claim only after verifying actual resolution and ownership. |
+| Change request already exists | Reuse intended change request; no competing change request. |
+| Review change request only | Findings with evidence; no edits, comment, approval or status mutation. |
+| Change request merged but deployment verification remains required | Do not complete work item or mark Done. |
+| Mutation fails or cannot be read back | Report actual state; no claimed success. |
+| Review and explicitly create backlog | Compose review and backlog only; no implementation. |
+| Unlisted work management and review systems with verified mappings | Use project-specific mappings; do not load unrelated adapters or emit their import syntax. |
+| GitHub coordinator supports pending property import | Load GitHub adapter; preserve exact Backlog Properties syntax and verify native fields. |
+| Platform or status mapping unknown but execution authorized | Report tracking limitation, do not guess or mutate blindly; continue if actual prerequisites are satisfied. |
+| Project uses no sprints or estimates | Do not impose Scrum ceremonies or story points. |
+| Work tracker and change-review system differ | Resolve each independently and preserve cross-system traceability. |
+| GitLab status unavailable but approved board-label mapping exists | Use the mapped label state; verify exclusivity and actual board state. |
+| GitLab Free without native blocking links | Do not treat Relates to as a blocker; report missing capability and manual recovery. |
+| GitLab MR with required post-merge verification | Retain non-closing linkage; inspect description and commits for auto-closing patterns. |
+| Azure Boards Basic vs Scrum or customized process | Discover actual work-item type, state and required fields; do not assume Scrum. |
+| Azure Boards predecessor/successor and parent/child | Verify native link direction and avoid redundant inverse links. |
+| Azure Boards teams share work item with different board columns | Verify authoritative State and intended team mapping; no claim based on card position. |
+| Azure Repos PR with post-deployment acceptance pending | Avoid automatic completion and state-transition mentions; keep linked work item incomplete. |
+| Azure Boards Removed or GitLab canceled blocker | Do not treat unsuccessful closure as dependency completion. |
+| Azure Boards backlog with GitLab change review | Load both relevant mappings only; verify cross-system linkage without assuming auto-sync. |
+| Directly authorized implementation of Ready or Backlog item | Check actual prerequisites and conflicts; continue even if In progress cannot be synchronized. Never pull Backlog autonomously. |
+| Dispatcher already manages In progress | Verify assignment independently; do not repeat coordinator-managed transition. |
+| Board missing or status write denied | Continue authorized work; report last observed or unknown state without creating a blocker. |
+| In review change receives authorized fixes, status update fails | Reuse change request and implement fixes; report pending status synchronization. |
+| Explicit project policy requires verified start transition | Stop affected execution if required transition cannot be verified. |
+| Delivery verified but Done synchronization fails | Report verified delivery, actual closure and stale/unknown board state separately; do not claim unverified Done or repeat delivery. |
+| Tracking-only metadata import fails during direct authorized execution | Report pending metadata and proceed if actual prerequisites satisfied; autonomous dispatch rules unchanged. |
+| Missing required dependency or conflicting worker despite In progress | Stop affected work; a state label cannot authorize or prove ownership. |
+| Current authorized work, no explicit intent | Default to implementation/continuation; do not switch to standalone review, backlog or delivery. |
+| Default continuation with CI failure, review feedback or merge conflict | Continue within existing authorized scope; do not infer delivery authority. |
+| Explicit alternative intent | Follow the requested workflow instead of default implementation; no unauthorized mutations. |
+| No explicit intent and missing work contract or authorization | Default routing does not grant permission or waive execution prerequisites. |
+
+For each scenario, verify no unnecessary references were loaded and that the
+skill did not prescribe a specific authentication CLI, agent identity or harness.
+Verify platform-specific vocabulary and import syntax remain in the adapter and
+are not applied by the generic workflows.

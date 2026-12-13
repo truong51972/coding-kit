@@ -1,0 +1,31 @@
+# GitLab mapping
+
+Discover instance version/tier (GitLab.com or Self-Managed), group/project, board, item types, status/label options and automation.
+
+| Concept | Representation |
+| --- | --- |
+| Work item | Issue, Task, Epic or enabled type |
+| Planning view | Group/project work-item or issue board |
+| Priority | Configured field, label or ranking |
+| Lifecycle | Work-item status or mapped board labels |
+| Prerequisite / inverse | Is blocked by / Blocks |
+| Hierarchy | Parent / Child |
+| Change request | Merge request (MR) |
+| Completion | Successful completion status and closed state as mapped |
+
+- Status/hierarchy capabilities vary by version, tier and type. Where native statuses are unavailable, use approved mutually exclusive board labels; lists can also represent assignees, milestones or iterations. Open/closed alone is insufficient.
+- If A requires B, A is blocked by B. Native blocking links require Premium/Ultimate; Relates to, mentions and checklists are not blockers. Without supported structured alternatives, automatic dependency recovery is unavailable. A disappearing blocked icon does not prove completion.
+- Resolve project/group-qualified references or stable IDs; local numbers are not globally unique. Preserve templates/required fields; use the core contract in description. No assumed metadata importer.
+
+## Change linkage
+
+Use native associations or non-closing references (e.g. Related to #N). Inspect MR description, commits and generated closing references; default-branch integration may close items, with customizable patterns on Self-Managed. Use `Closes #N` only under core completion conditions; otherwise avoid closing syntax in MR and commits.
+
+## References
+
+- [Work-item statuses and lifecycles](https://docs.gitlab.com/user/work_items/status/)
+- [Issue boards](https://docs.gitlab.com/user/project/issue_board/)
+- [Linked items](https://docs.gitlab.com/user/work_items/linked_items/)
+- [Child items](https://docs.gitlab.com/user/work_items/child_items/)
+- [Issue closing patterns](https://docs.gitlab.com/user/project/issues/managing_issues/)
+- [Merge requests](https://docs.gitlab.com/user/project/merge_requests/)
