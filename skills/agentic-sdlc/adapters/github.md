@@ -20,7 +20,10 @@ assume a particular board, authentication mechanism or coordinator exists.
 Use actual repository mappings for Backlog, Ready (or Todo), In progress,
 In review, Blocked and Done. A board update is not an exclusive claim.
 Verify native changes or configured synchronization by reading back the issue,
-project item, relationships and PR as applicable.
+project item, relationships and PR as applicable. Missing board membership,
+status mapping or Project status-write access alone does not stop authorized
+implementation or delivery; report tracking synchronization separately. Honor
+explicit project gates and verify real dependencies and ownership independently.
 
 ## Backlog metadata import
 
@@ -59,8 +62,10 @@ The coordinator imports trusted pending metadata on open registered Project
 items in Backlog, Ready or Blocked, before dispatch. It verifies native writes
 and consumes verified entries or individual relationship targets, keeping failures
 pending. Legacy headings and nested subsections are not accepted. Native properties
-remain authoritative; never recreate already-consumed metadata. Resolve any
-conflict or import failure before implementation. If the issue is not yet on
+remain authoritative; never recreate already-consumed metadata. The coordinator
+requires successful import before autonomous dispatch. For directly authorized
+execution, unresolved metadata that affects execution prerequisites must be
+resolved; a tracking-only import failure is reported separately. If the issue is not yet on
 the registered board, arrange for it to be added through native automation or
 an authorized user. Keep new items in Backlog until approved.
 
