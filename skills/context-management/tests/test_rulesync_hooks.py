@@ -35,23 +35,26 @@ def flatten(native):
     }
 
 
-@pytest.mark.parametrize("target,template", [
-    ("codexcli", "codex-reflect-hooks.json"),
-    ("claudecode", "claude-reflect-hooks.json"),
+@pytest.mark.parametrize("target,reflect_host,events", [
+    ("codexcli", "codex-reflect",
+     {"sessionStart", "subagentStart", "beforeSubmitPrompt", "postToolUse", "stop"}),
+    ("claudecode", "claude-reflect", set(EVENTS)),
 ])
-def test_canonical_matches_original_native_contract(target, template):
+def test_canonical_contract(target, reflect_host, events):
     config = read(PROFILE / "hooks.jsonc")
-    expected = flatten(read(ROOT / "hooks/claude-codex-hooks.json"))
-    expected.update(flatten(read(ROOT / "hooks" / template)))
-    actual = {EVENTS[event]: handlers for event, handlers in config[target]["hooks"].items()}
-    assert actual == expected
-    # An unselected host must not inherit hooks with another host's contract.
     assert config["hooks"] == {}
     assert set(config) == {"version", "hooks", "codexcli", "claudecode", "opencode", "antigravity-cli"}
-    for handlers in actual.values():
-        for handler in handlers:
-            assert handler["command"].startswith('python3 "${AGENTS_HOME:-$HOME/.agents}/')
-            assert handler["timeout"] == 3
+    actual = config[target]["hooks"]
+    assert set(actual) == events
+    for event, handlers in actual.items():
+        assert len(handlers) == 1
+        handler = handlers[0]
+        host = "claude-codex" if event in {"sessionStart", "subagentStart"} else reflect_host
+        assert handler["command"].endswith(f'/scripts/context_provider.py" --host {host}')
+        assert handler["timeout"] == 3
+    assert actual["sessionStart"][0]["matcher"] == "startup|resume|compact|fork"
+    if target == "claudecode":
+        assert actual["preCompact"][0]["matcher"] == "manual|auto"
 
 
 def test_profile_is_hooks_only_and_preserves_unowned():
@@ -110,6 +113,8 @@ def test_new_target_contract(target, relative, events):
     assert all(len(handlers) == 1 for handlers in hooks.values())
     host = "agy" if target == "antigravity-cli" else "opencode"
     assert all(f"--host {host}" in handlers[0]["command"] for handlers in hooks.values())
+    assert all("/scripts/context_provider.py" in handlers[0]["command"] for handlers in hooks.values())
+    assert (ROOT / "scripts/context_provider.py").is_file()
 
 
 @pytest.mark.skipif(not shutil.which("rulesync"), reason="standalone Rulesync not installed")
