@@ -48,24 +48,23 @@ automatically. No merge, deployment or issue closure by the dispatcher. The agen
 continues on the native watcher merge wake and follows repo-specific verification
 policy; a separate deployment event source is not yet wired.
 
-## Identity
+## Thread initialization and identity
 
-Configure the restored [GitHub Agent Identity skill](../../skills/github-agent-identity/SKILL.md)
-and local GHA profile `soren` before enabling unattended dispatch. GHA setup
-only manages credentials, never instruction files. Each newly launched native
-thread receives its identity declaration as the first line of the brief, from
-`CONFIG.agentName` and `CONFIG.agentProfile`. The brief requires GHA for commits,
-pushes, PRs, issue and review comments, and other
-repository writes. No fallback to human repository-write credentials or native
-host write tools that bypass GHA. This is routing guidance, not a security sandbox.
-Dispatcher uses the existing authenticated `gh` for personal Project and
-dependency operations; it does not inject that credential into the thread.
-Agent board transitions use native `gh project` or `gh api` with existing
-authorized user authentication, only for Projects v2 operations. Verify each
-transition by reading back the actual status. Never use native `gh` for agent
-repository writes, including mixed API mutations; report missing Project access
-and the actual state rather than falling back. Board edits are attributed to the
-user; repository comments and PRs remain attributed to Soren.
+Configure the [GitHub Agent Identity skill](../../skills/github-agent-identity/SKILL.md)
+and local GHA profile `soren` before enabling unattended dispatch. The initial
+brief declares identity from `CONFIG.agentName` and `CONFIG.agentProfile`,
+references that skill and [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md),
+and provides the issue URL, verified claim and project-specific status mapping.
+Only T3-specific instructions (native PR watcher, normal idle turns and XML
+notification semantics) are included. The skills own permission routing and SDLC
+rules; repository instructions own local policy. Ensure both skills are available
+in the agent's environment.
+
+The dispatcher uses the existing authenticated `gh` for its coordination
+operations and does not inject credentials into the thread. Agent identity is
+routing guidance, not a security sandbox; see the identity skill for details.
+Subsequent XML notifications carry the event type, identifier and concise event
+context or feedback links, not a repeated copy of the skill instructions.
 
 Host trust defaults to the authenticated native `gh api user` human, resolved on every discovery tick; no personal login or numeric account ID is built into the dispatcher. Use your own authenticated human account; explicit host allowlists are optional. Optionally set `T3_DISPATCH_COMMENT_AUTHOR_IDS` to a comma-separated explicit list of positive GitHub user IDs. Only GitHub User authors in this list are forwarded; bots, including Soren, are ignored by dispatcher. The existing property-import
 author allowlist is independent. GitHub comments posted by a connector using
