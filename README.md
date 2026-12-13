@@ -78,15 +78,22 @@ python3 ~/.agents/skills/context-management/scripts/experience_ops.py list --que
 python3 ~/.agents/skills/context-management/scripts/experience_ops.py lint
 ```
 
-The optional Claude Code post-tool failure guard only *advises* after repeated matching failures; it never blocks commands or automatically captures experiences. Enable it explicitly with `hook_ops.py claude install --with-failure-guard`. For applicability, source authority, and host support, see [experience guidance](skills/context-management/references/experiences.md) and [hook setup](skills/context-management/references/hooks.md).
+The optional Claude Code post-tool failure guard only *advises* after repeated matching failures; it never blocks commands or automatically captures experiences. Enable it explicitly by adding the optional Bash-filtered handlers to the Claude Rulesync override (see hook setup). For applicability, source authority, and host support, see [experience guidance](skills/context-management/references/experiences.md) and [hook setup](skills/context-management/references/hooks.md).
 
-To register continuity and default Stop-based REFLECT after installing the skill, register the host's
-adapter (this is deliberately not enabled automatically):
+To register continuity and default Stop-based REFLECT after installing the global skill,
+use the standalone [Rulesync](https://github.com/dyoshikawa/rulesync) CLI (v47.0.0+):
 
 ```sh
-python3 ~/.agents/skills/context-management/scripts/hook_ops.py codex install
-python3 ~/.agents/skills/context-management/scripts/hook_ops.py claude install
+CM="${AGENTS_HOME:-$HOME/.agents}/skills/context-management"
+rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
+  --input-roots "$CM/rulesync" --targets codexcli --features hooks
 ```
+
+Choose `claudecode` for Claude or both targets separated by a comma. Review the
+[one-time migration and scope guidance](skills/context-management/references/hooks.md#rulesync-registration-recommended-codex-and-claude-code)
+before generation in a repository with existing hooks. Keep the native OpenCode
+and Antigravity adapters pending behavioral parity. The legacy hook installer
+is retained for removal/rollback and those adapters, not for new Codex/Claude registration.
 
 For optional cross-task assumption tracking, initialize a Markdown ledger
 explicitly with `assumption_ops.py --repo . init`; provisional assumptions
