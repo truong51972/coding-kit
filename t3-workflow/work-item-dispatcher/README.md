@@ -1,4 +1,4 @@
-# Stateful native work-item dispatcher · V3
+# Stateful native work-item dispatcher
 
 T3 Code [v0.1.16 workflow SDK](https://github.com/pingdotgg/t3code/blob/v0.1.16/skills/t3-workflows/SKILL.md) and [thread CLI](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/cli/thread.ts). GitHub owns work-item status, T3 owns execution, and this workflow owns dispatch and event routing.
 
@@ -82,7 +82,7 @@ reconcile the PR before acting. Verify this on the live server before enabling.
 
 ## Persistent mapping and recovery
 
-Store prefix: `work-item-dispatch/v2/<owner>/<repo>/<issue>`.
+Store prefix: `work-item-dispatcher/<owner>/<repo>/<issue>`.
 Values contain board/item ID, deterministic dispatch title, native thread ID,
 issue comment cursor, seen PR remark IDs, launch/reminder times, last attempted
 blocker fingerprint, and pending delivery metadata when applicable.
@@ -101,12 +101,12 @@ failures keep the recovery reservation. The journal identifies the failed
 operation and allowlisted/sanitized reason, never raw stderr or credentials.
 Send reserves a marker before the CLI call; a lost acknowledgement is recovered
 only if the corresponding user-message marker is visible in the latest 50
-messages. An invisible queued delivery is ambiguous and is not resent. Accept native `started` and `queued` acknowledgements only. Recovery recognizes both the V3 XML envelope and the legacy V2 event prefix.
+messages. An invisible queued delivery is ambiguous and is not resent. Accept native `started` and `queued` acknowledgements only. Recovery recognizes the XML envelope only.
 Replay rereads the authoritative mapping and board item before routing.
 These operations are not an atomic transaction with GitHub/T3; they fail
 closed, preferring manual reconciliation to duplicate execution.
 
-For recovery inspect `t3 workflow store list work-item-dispatch/v2/`,
+For recovery inspect `t3 workflow store list work-item-dispatcher/`,
 `t3 thread list --project /path/to/repo --json` and
 `t3 thread show THREAD_ID --messages 50 --json`. If the owner verifies no
 thread was created, or no delivery occurred, repair the exact entry and actual
@@ -156,7 +156,7 @@ All fields are optional; omit empty fields/section. Append exactly one final
 `### Backlog Properties` block containing only flat key-value bullets, with no
 subheadings or prose. Use exact field keys and same-repository `#123` references
 to real issues; no PR numbers, URLs, internal database IDs or cross-repo writes
-in V2. The examples are illustrative, not actual dependencies to apply.
+are supported. The examples are illustrative, not actual dependencies to apply.
 
 | Property | Native GitHub mapping |
 | --- | --- |
@@ -205,7 +205,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   remain authoritative and are not overwritten by the workflow.
 - Use native tools for labels, assignees and milestones. Status is owned by the
   SDLC lifecycle. Iteration, size, estimate and other property types are outside
-  this contract. Existing legacy prose sections are not migrated automatically.
+  this contract.
 
 ## Setup and operation
 
@@ -229,7 +229,7 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
 
   Optional overrides: `provider` (only `github`), `board.id` (required if multiple linked boards match), `board.statuses` (backlog, ready, inProgress, inReview, blocked), `board.priorityField`, `events.issueFeedback`, `events.prFeedback`, and `events.idleReminderHours` (0 disables reminders). Unknown fields, duplicate status names, invalid values and symlink configs are rejected. All five mapped status options must exist. Changes take effect on the next tick from the primary checkout. Removing/disabling the file stops routing and new claims for that repository, but never deletes its thread mapping or stops its native watcher. Only use trusted checkouts.
 - The host owns global WIP, scheduling, credentials and trusted authors; set `T3_DISPATCH_AGENT_PROFILE` and `T3_DISPATCH_AGENT_NAME` if overriding Soren. Configured repositories with board/discovery errors are reported independently; when their WIP is unknown, new global claims fail closed, while valid repositories can still sync and reconcile existing events. No round-robin scheduling.
-- Before installing this change, merge and sync each intended repository config to its local T3 checkout; register each intended primary checkout. Preserve the V2 store namespace and existing native threads.
+- Sync each intended repository config to its local T3 checkout; register each intended primary checkout.
 - Install the updated `agentic-sdlc` and `github-agent-identity` skills, install
   GHA and verify the local `soren` profile and repository permissions first.
   See the [GHA quickstart](../../skills/github-agent-identity/README.md) for setup
@@ -238,16 +238,8 @@ and [Projects API](https://docs.github.com/en/issues/planning-and-tracking-with-
   generated identity line from instruction files; the dispatcher now supplies
   it per new thread.
   The local T3 server must be reachable via its own `t3` CLI on PATH.
-- **Rollout:** disable the V1 scheduler, drain all old worker and dispatcher
-  runs, and reconcile any active V1 reservations or existing PRs/threads before
-  replacing `~/.t3/workflows/implement-work-item.ts` with `~/.t3/workflows/work-item-dispatcher.ts` (remove the old definition after draining V1/V2 runs; never install both). V3 registers only
-  `work-item-dispatcher` (version 3); do not replace the V1 file while its runs
-  still need its definitions. Legacy active workers prevent new dispatch,
-  unresolved legacy reservations block the affected item, and the old blocker
-  guard is respected. V1 thread mappings are not silently inferred. For
-  existing work in progress, finish the old native conversation or reconcile
-  its ownership manually before making it Ready.
-- No custom MCP transport or token is required. Remove obsolete dispatcher MCP settings from the server environment. Preserve the V2 store namespace and register intended projects before enabling unattended dispatch.
+- **Clean cutover:** stop automatic dispatch and drain all existing dispatcher runs before installing the new definition. Confirm there are no work items that still depend on prior thread mappings (including idle threads waiting for CI, review, or dependency resolution) and no unresolved delivery/launch reservations. Reconcile unfinished work manually before making it Ready. The dispatcher uses a fresh `work-item-dispatcher/` namespace; no previous mappings or cursors are read, migrated, or deleted. Keep the existing JSON project registry. GitHub data, conversations and worktrees are not modified by the cutover.
+- No custom MCP transport or token is required. Register intended projects before enabling unattended dispatch.
 - Start with `CONFIG.autoDispatch: false` in the deployed copy; manual scan:
   `t3 workflow start work-item-dispatcher --input '{}' --key "$(date +%s%N)"`. Verify a disposable
   Ready issue, native launch and project defaults, GHA author on a real comment,
@@ -267,7 +259,7 @@ node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 ```
 
 Mocked tests cover metadata import and native dependency checks, persistent
-launch/resume, capacity, old worker protection, missing acknowledgement,
+launch/resume, capacity, missing acknowledgement,
 replayed delivery, human/bot comment routing including linked PR reviews,
-pending input and idle reminder guards, paginated legacy history, and explicit registry registration/removal, native CLI pending-question race with recovery, accepted queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
+pending input and idle reminder guards, explicit registry registration/removal, native CLI pending-question race with recovery, accepted queue/start acknowledgements and same-thread feedback during native PR watch. Live T3 v0.1.16, GHA installation,
 native watcher identity and deployment-event integration are separate checks.

@@ -19,7 +19,7 @@ async function run(gen) {
   return next.value;
 }
 function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
-  const data = new Map(), history = [], defs = [], started = [], comments = [], commands = [], journal = new Map();
+  const data = new Map(), defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
   const registryFile = "/mock-workflows/work-item-dispatcher-registered-projects.json";
@@ -84,15 +84,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     subject: () => op(() => {}), title: () => op(() => {}),
     skip: reason => op(() => { throw Error("SKIP: " + reason); }),
     stop: reason => op(() => { throw Error("STOP: " + reason); }),
-    runs: filters => op(() => {
-      for (const key of Object.keys(filters)) assert.ok(["workflow", "subject", "status", "limit", "before"].includes(key));
-      const matches = history.filter(r => (!filters.workflow || filters.workflow === r.workflow)
-        && (!filters.subject || filters.subject === r.subject)
-        && (!filters.status || filters.status === r.status));
-      const offset = filters.before ? matches.findIndex(r=>r.id===filters.before)+1 : 0;
-      if (filters.before) assert.ok(offset>0);
-      return matches.slice(offset,offset+(filters.limit??500));
-    }),
   };
 
   const execute = async (file, args, opts) => {
@@ -235,10 +226,10 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,entry,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,data,history,started,threads,sent,comments,commands,journal,configs,setRegistry: value=>{registryData=value;}, registry:()=>registryData,
+  return {api,dispatcher,defs,repo,n,url,reg,data,started,threads,sent,comments,commands,journal,configs,setRegistry: value=>{registryData=value;}, registry:()=>registryData,
     onItemRead: hook => { readHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: () => { failComments = true; }, failList: () => { failList = true; },
-    state: number=>data.get("work-item-dispatch/v2/test/repo/"+number),
+    state: number=>data.get("work-item-dispatcher/test/repo/"+number),
     tick:(id,input={})=>run(dispatcher.body(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
@@ -263,10 +254,10 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
 const completed = id => ({ id, state: "CLOSED", stateReason: "COMPLETED" });
 const open = id => ({ id, state: "OPEN", stateReason: null });
 
-test("v3 only registers the dispatcher, native launch has no structured result",async()=>{
+test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,3);
+  assert.equal(s.dispatcher.opts.version,4);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -303,24 +294,6 @@ test("failed claim never launches; unresolved reservation cannot be retried blin
   assert.equal(s.state(42).phase,"launch-pending");
   const second=await s.tick("second");
   assert.equal(second[0].error,"launch-recovery-required");
-  assert.equal(s.started.length,0);
-});
-test("legacy active worker prevents new native launch",async()=>{
-  const s=setup();s.history.push({id:"old",workflow:"work-item-agent",status:"waiting"});
-  await assert.rejects(s.tick("first"),/No actionable/);
-  assert.equal(s.started.length,0);
-});
-test("legacy history beyond 500 completed runs does not block dispatch",async()=>{
-  const s=setup();
-  for(let i=0;i<501;i++) s.history.push({id:"old"+i,workflow:"work-item-agent",subject:s.url,status:"completed",endedAt:"now"});
-  await s.tick("first");
-  assert.equal(s.started.length,1);
-});
-test("legacy history pagination preserves an unresolved old run",async()=>{
-  const s=setup();
-  for(let i=0;i<501;i++) s.history.push({id:"old"+i,workflow:"work-item-agent",subject:s.url,status:"completed",endedAt:"now"});
-  s.history.push({id:"unresolved",workflow:"work-item-agent",subject:s.url,status:"stopped"});
-  await s.tick("first");
   assert.equal(s.started.length,0);
 });
 test("native CLI question race retains recovery marker and does not advance cursor",async()=>{
@@ -550,11 +523,11 @@ test("Backlog Properties parser rejects unknown fields, duplicates and non-nativ
 
 test("sync native type, priority and dependency on Backlog even at zero capacity", async () => {
   const s = setup();
-  s.setReady([42,43]);
+  s.setReady([42,43,44,45,46]);
   s.setStatus(42, "Backlog");
   s.setStatus(43, "Backlog");
   s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
-  for (let i=0;i<3;i++) s.history.push({ id:"active"+i, workflow:"work-item-agent", status:"waiting" });
+  for (const n of [44,45,46]) s.setStatus(n, "In Progress");
   const result = await run(s.dispatcher.body({}, { id:"sync" }));
   assert.equal(result[0].synced.length, 3);
   assert.equal(s.types.get(42).id, "task");
@@ -723,10 +696,10 @@ test("unconfirmed graph write defers later graph mutations and keeps metadata pe
   assert.match(s.body(42), /#43, #44/);
 });
 
-test("legacy heading fails closed rather than silently ignoring pending metadata", async () => {
+test("invalid metadata heading fails closed", async () => {
   const s = setup();
   s.setBody(42, "## Backlog Properties\n- Priority: P0");
-  const result = await run(s.dispatcher.body({}, { id: "legacy" }));
+  const result = await run(s.dispatcher.body({}, { id: "invalid-heading" }));
   assert.match(result[0].error, /Invalid Backlog Properties/);
   assert.equal(s.started.length, 0);
 });
@@ -865,12 +838,4 @@ test("malformed registry and conflicting registration requests fail closed",asyn
   assert.equal((await s.tick("bad"))[0].error,"Invalid or unreadable project registry");
   assert.ok((await s.tick("both",{addProject:"/mock",removeProject:"/mock"}))[0].error);
   assert.equal(s.started.length,0);
-});
-test("legacy V2 event marker is still recoverable",async()=>{
-  const s=setup();await s.tick("first");s.addComment(10);s.loseSend(true);
-  await s.tick("feedback");
-  const state=s.state(42);
-  s.threads.get("thread1").messages.push({role:"user",text:"[dispatcher-event:"+state.pendingDelivery.key+"]\nlegacy event"});
-  assert.equal((await s.tick("recover"))[0].event,"delivery-recovered");
-  assert.equal(s.state(42).cursor,10);
 });

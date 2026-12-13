@@ -6,7 +6,7 @@ import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
-const { workflow, step, runs, store, every, title, skip } = T3;
+const { workflow, step, store, every, title, skip } = T3;
 // Host-wide scheduling and identity; repositories may not extend trust or credentials.
 const CONFIG = {
   autoDispatch: true,
@@ -25,8 +25,7 @@ const policy = reg => reg.policy ?? DEFAULT_POLICY;
 const DISPATCHER = "work-item-dispatcher";
 const registryPath = fileURLToPath(new URL("./work-item-dispatcher-registered-projects.json", import.meta.url));
 const registrationHelp = `Register a primary checkout: t3 workflow start work-item-dispatcher --input '{"addProject":"/path/to/project"}' --key "<unique-key>". Or edit ${registryPath}.`;
-const PREFIX = "work-item-dispatch/v2/";
-const LEGACY_PREFIX = "work-item-dispatch/v1/";
+const PREFIX = "work-item-dispatcher/";
 const Json = Schema.Unknown;
 const Str = Schema.String;
 const Num = Schema.Number;
@@ -41,8 +40,6 @@ const io = (fn, operation = "External operation") => Effect.tryPromise({
 });
 const entry = (repo, n) => store.entry(PREFIX + norm(repo) + "/" + n, Json);
 const repoPrefix = repo => PREFIX + norm(repo) + "/";
-const legacyEntry = (repo, n) => store.entry(LEGACY_PREFIX + norm(repo) + "/" + n, Json);
-const legacyGuard = (repo, n) => store.entry(LEGACY_PREFIX + "unblock/" + norm(repo) + "/" + n, Json);
 
 class SyncError extends Error {}
 function failureCategory(value) {
@@ -421,7 +418,7 @@ const propertyKeys = ["Type", "Priority", "Blocked by", "Blocking", "Parent issu
 function propertySection(body) {
   if (typeof body !== "string") throw new Error("Missing issue body");
   const lines = body.split(/\r?\n/);
-  let fence = null, htmlComment = false, start = -1, legacy = false;
+  let fence = null, htmlComment = false, start = -1;
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (fence) {
@@ -435,18 +432,16 @@ function propertySection(body) {
     if (line.includes("<!--")) { htmlComment = !line.slice(line.indexOf("<!--") + 4).includes("-->"); continue; }
     if (/^#{2,3} Backlog Properties[ \t]*$/i.test(line)) {
       if (start !== -1) throw new Error("Duplicate Backlog Properties");
+      if (!line.startsWith("### ")) throw new Error("Use final ### Backlog Properties with flat bullets");
       start = i;
-      // Detect old pending metadata only to fail closed; do not import legacy syntax.
-      legacy = !line.startsWith("### ");
     }
   }
   if (start === -1) return null;
-  return { lines, start, end: lines.length, legacy };
+  return { lines, start, end: lines.length };
 }
 function parseBacklogProperties(body) {
   const section = propertySection(body);
   if (!section) return null;
-  if (section.legacy) throw new Error("Use final ### Backlog Properties with flat bullets");
   const entries = [], seen = new Set();
   for (let i = section.start + 1; i < section.end; i++) {
     const line = section.lines[i].trim();
@@ -863,24 +858,6 @@ function launch(reg,item,tickId) {
   return Effect.gen(function* () {
     const n = item.issueNumber, cell = entry(reg.repo,n);
     if (get(yield* cell.get)) return "tracked";
-    const legacy = get(yield* legacyEntry(reg.repo,n).get);
-    if (legacy && !legacy.runId) return "legacy-reservation";
-    // The SDK supports pagination since v0.1.16. Only legacy histories matter.
-    for (const workflow of ["work-item-agent","implement-work-item"]) {
-      let before;
-      for (;;) {
-        const page = yield* runs({workflow, subject:issueUrl(reg.repo,n), limit:500,
-          ...(before ? {before} : {})});
-        if (page.some(r => !r.endedAt)) return "legacy-active";
-        if (page.length < 500) break;
-        const cursor = page.at(-1)?.id;
-        if (!cursor || cursor === before) throw new Error("Invalid workflow history cursor");
-        before = cursor;
-      }
-    }
-    const oldGuard = get(yield* legacyGuard(reg.repo,n).get);
-    if (norm(item.status) === norm(policy(reg).blockedStatus) && oldGuard?.fingerprint === item.fingerprint)
-      return "unchanged-blockers";
     const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
     if (initial) return initial;
     // Baseline existing discussion; the first brief reads it in full.
@@ -986,10 +963,9 @@ function deliver(reg,state,event,claimItem = null) {
 function recoverDelivery(reg,state) {
   return Effect.gen(function* () {
     const result = yield* io(() => readThread(reg,state.threadId,50), "Recover event delivery");
-    const marker = "[dispatcher-event:" + state.pendingDelivery.key + "]";
     // Queued messages may not be in the transcript yet. No automatic replay
     // or cursor advancement without acknowledgement or visible user message.
-    if (!result.messages?.some(m => m.role === "user" && (m.text?.startsWith(marker + "\n") || m.text?.startsWith(eventMarker(state.pendingDelivery.key)))))
+    if (!result.messages?.some(m => m.role === "user" && m.text?.startsWith(eventMarker(state.pendingDelivery.key))))
       return "delivery-recovery-required";
     const {pendingDelivery,...prior} = state;
     yield* entry(reg.repo,state.issueNumber).set({...prior,...pendingDelivery.patch});
@@ -1051,16 +1027,8 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     return "unchanged";
   });
 }
-function legacyBusy() {
-  return Effect.gen(function* () {
-    for (const workflow of ["work-item-agent","implement-work-item"])
-      for (const status of ["running","waiting","paused","queued"])
-        if ((yield* runs({workflow,status,limit:1})).length) return true;
-    return false;
-  });
-}
 workflow(DISPATCHER, {
-  version: 3, concurrency: 1,
+  version: 4, concurrency: 1,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {
@@ -1070,7 +1038,6 @@ workflow(DISPATCHER, {
     return [result];
   }
   const registered = yield* step("discover-projects", { returns: Json }, io(registry));
-  const oldBusy = yield* step("legacy-worker-check",{returns:Schema.Boolean},legacyBusy());
   const out = [], boards = [];
   let capacity = CONFIG.concurrency;
   for (const e of registered) {
@@ -1093,13 +1060,12 @@ workflow(DISPATCHER, {
     boards.push({reg,items,tracked,syncOk,remaining:policy(reg).maxWip-used,
       reconciled:synced.outcome==="done"&&synced.value.some(x=>x.synced?.length)});
   }
-  if(oldBusy) capacity=0;
   for(const {reg,items,tracked,syncOk,reconciled,remaining} of boards) {
     let repoCapacity=remaining;
     const consume = (n=1) => { capacity-=n; repoCapacity-=n; };
     const canDispatch = () => capacity>0 && repoCapacity>0;
     let eligible=[];
-    if(syncOk&&!oldBusy) {
+    if(syncOk) {
       const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
       if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors); }
       else out.push({repository:reg.repo,error:"Eligibility lookup failed"});
@@ -1132,7 +1098,7 @@ workflow(DISPATCHER, {
         consume(recordPreflightSkip(out,reg,item.issueNumber,result.value));
       } else if(result.value==="started") {
         consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,from:item.status,event:"started"});
-      } else if(result.value.startsWith("legacy-") || result.value.endsWith("recovery-required"))
+      } else if(result.value.endsWith("recovery-required"))
         out.push({repository:reg.repo,issueNumber:item.issueNumber,error:result.value});
     }
   }
