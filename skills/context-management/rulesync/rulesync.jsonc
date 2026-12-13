@@ -1,0 +1,11 @@
+{
+  "targets": [
+    "codexcli",
+    "claudecode"
+  ],
+  "features": [
+    "hooks"
+  ],
+  "delete": false,
+  "preserveUnownedHooks": true
+}

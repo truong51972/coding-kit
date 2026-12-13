@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Temporary runtime-hook installer until portable skill installers register hooks."""
+"""Legacy registration/removal and native adapters; use Rulesync for new Codex/Claude setup."""
 
 from __future__ import annotations
 

@@ -49,7 +49,86 @@ The adapters intentionally do not add a default `PreToolUse(Edit/Write)` path
 router. That can be added later if repository experience shows it is necessary;
 leaving it out keeps V1 deterministic and avoids context noise during exploration.
 
-## Claude Code and Codex
+## Rulesync registration (recommended: Codex and Claude Code)
+
+Use the standalone Rulesync **v47.0.0 or later** CLI. The bundled
+[canonical hooks](../rulesync/hooks.jsonc) use the original command providers;
+Rulesync owns registration and its ownership lock, not semantic memory.
+The visible `rulesync/` source directory is shipped with the skill (no
+repository clone or remote executable hook source is required).
+
+Install/update the skill globally with Skills CLI, then from the target
+repository run the following (choose only installed targets):
+
+```sh
+CM="${AGENTS_HOME:-$HOME/.agents}/skills/context-management"
+test -f "$CM/hooks/context_provider.py" && test -f "$CM/rulesync/hooks.jsonc"
+rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
+  --input-roots "$CM/rulesync" --targets codexcli --features hooks --dry-run
+rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
+  --input-roots "$CM/rulesync" --targets codexcli --features hooks
+rulesync generate --config "$CM/rulesync/rulesync.jsonc" \
+  --input-roots "$CM/rulesync" --targets codexcli --features hooks --check
+```
+
+Use `claudecode` instead of `codexcli` for Claude, or
+`codexcli,claudecode` for both. Add `--global` to each command for
+user-scope output. Prefer one scope, not both. Commands resolve the shared
+skill under `${AGENTS_HOME:-$HOME/.agents}` at **runtime**, without a
+machine-specific Python or checkout path. The global skill installation is
+the supported baseline; a nonstandard/project-local installation must set
+`AGENTS_HOME` to its containing agent directory in the runtime environment
+or explicitly adapt the canonical commands. Do not enable a global hook
+that dynamically executes arbitrary repository-local scripts.
+
+### One-time migration
+
+1. Back up the native hook configuration and inspect project and user scopes
+   (including inline Codex `[hooks]` in config.toml). Check for prior
+   Rulesync-owned hooks and existing Context Management registrations.
+2. **Before** first generation, remove only old Context Management entries
+   using the legacy `hook_ops.py codex remove` or `claude remove`, with the
+   original scope. If a registration was manually added elsewhere, remove
+   that entry explicitly. Do not remove unrelated hooks, and do not run
+   the legacy installer afterward. Do not remove a Rulesync-managed entry
+   using the legacy helper after migration.
+3. Use the bundled config above (or an existing reviewed Rulesync config
+   with `preserveUnownedHooks: true`, `delete: false`, and only hooks).
+   Rulesync preserves unowned native entries such as Impeccable and RTK.
+   It does **not** merge hook files across input roots: if your project
+   already owns hooks through Rulesync, combine the desired definitions
+   into ONE reviewed canonical file before generation. Do not run this
+   standalone profile over a target with other Rulesync-owned hooks:
+   they may be retired by its ownership reconciliation.
+4. Review generated diffs, ownership lock, exact commands, and event counts;
+   restart the runtime, explicitly trust hooks if required, and smoke-test.
+   If generation fails, restore the backup instead of leaving a half-migrated
+   registration. Use Rulesync for future generation and drift checks.
+
+Only hooks are generated; do not enable other features on this profile.
+The optional Claude failure guard remains opt-in: add its Bash-filtered
+`postToolUse` and `postToolUseFailure` handlers from
+[the legacy guard template](../hooks/claude-failure-guard-hooks.json) to the
+Claude override arrays if desired, preserving the default REFLECT handlers.
+
+### Compatibility boundary
+
+Rulesync v47 OpenCode V2 generation re-injects cached sessionStart context
+on each agent-loop model request and its Stop continuation uses exit code 2,
+not the Codex JSON decision contract. This is not behavioral parity with
+the current native adapters' one-time bootstrap, compaction refresh and
+inline REFLECT. Do **not** target `opencode` or `opencodev1` with this
+profile or register a second generated plugin. Keep the existing native
+OpenCode V1/V2 and Antigravity adapters for now. Their migration is gated on
+host-specific runtime evidence, not just matching event names.
+
+See upstream [input roots](https://github.com/dyoshikawa/rulesync/blob/v47.0.0/docs/guide/separate-input-root.md)
+and [configuration](https://github.com/dyoshikawa/rulesync/blob/v47.0.0/docs/guide/configuration.md).
+Run the optional binary integration regression with
+`python3 -m pytest -q skills/context-management/tests/test_rulesync_hooks.py`
+when Rulesync is installed; it generates only into a disposable project.
+
+## Legacy Claude Code and Codex registration (migration / rollback only)
 
 Both hosts accept the same command-hook shape for the events used here. Merge
 `hooks/claude-codex-hooks.json` into the appropriate host configuration rather
@@ -65,7 +144,7 @@ Project-local Codex hooks are the default for Context Management because the
 provider is useful only in repositories that opted into the managed marker. Codex
 loads project-local hooks only for trusted projects.
 
-### Registering the hook after `npx skills`
+### Legacy registration after `npx skills` (not for new setups)
 
 Installing with `npx skills` provides the skill files; it does not automatically
 run this installer or register these runtime hooks. Use an explicit chained
@@ -253,8 +332,9 @@ plugin contract when upgrading across those major APIs.
 
 ## Proactive REFLECT adapters
 
-The standard installer registers continuity and bounded `Stop` reflection for
-Claude Code and Codex. No extra flag or project launcher is required:
+The Rulesync profile registers continuity and bounded `Stop` reflection for
+Claude Code and Codex by default. The commands below are legacy rollback
+examples only; never combine them with generated registrations:
 
 ```sh
 python3 ~/.agents/skills/context-management/scripts/hook_ops.py \
