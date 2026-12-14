@@ -44,6 +44,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   };
   setRegistry({projects:[project]});
   const closedIssues=new Set();
+  const localRefs = new Set(), remoteRefs = new Set();
+  let failBranchLookup = false;
   let failStateRename=false;
   const configs = new Map([[project, {version:1,enabled:true}]]);
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
@@ -135,6 +137,11 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     } else if (file === "git") {
       if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
       else if (args[0] === "remote") value = opts.cwd === "/second" ? "https://github.com/test/second.git" : "https://github.com/test/repo.git";
+      else if (args[0] === "for-each-ref") value = [...localRefs].join("\n");
+      else if (args[0] === "ls-remote") {
+        if (failBranchLookup) throw Error("network timeout");
+        value = [...remoteRefs].map(ref => "a".repeat(40) + "\t" + ref).join("\n");
+      }
     } else if (args[0] === "repo") value = { nameWithOwner: args[2], defaultBranchRef: { name: "main" } };
     else if (args[0] === "api" && args[1] === "user") value = actor;
     else if (args[0] === "api" && args[1] === "graphql") {
@@ -239,6 +246,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
     failStateRename:()=>{failStateRename=true;},
+    localRefs, remoteRefs, failBranchLookup:()=>{failBranchLookup=true;},
     tick:(id,input={})=>run(dispatcher.body(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
@@ -273,6 +281,8 @@ test("only registers the dispatcher, native launch has no structured result",asy
   const args=s.started[0].args;
   assert.ok(args.includes("--worktree"));
   assert.ok(args.includes("origin/main"));
+  assert.equal(args[args.indexOf("--branch")+1],"soren/issue-42");
+  assert.equal(s.state(42).branch,"soren/issue-42");
   assert.ok(!args.includes("--wait")&&!args.includes("--output-schema"));
   assert.equal(args[3].split("\n")[0], "You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.");
   assert.ok(args[3].includes("Follow repository instructions and the `agentic-sdlc` skill."));
@@ -288,11 +298,56 @@ test("only registers the dispatcher, native launch has no structured result",asy
   await assert.rejects(s.tick("second"),/No actionable/);
   assert.equal(s.started.length,1);
 });
+test("local and live origin branch collisions leave the issue unclaimed",async()=>{
+  for (const scope of ["localRefs","remoteRefs"]) {
+    for (const ref of ["refs/heads/soren/issue-42","refs/heads/soren","refs/heads/soren/issue-42/child"]) {
+      const s=setup();
+      s[scope].add(ref);
+      const result=await s.tick("collision");
+      assert.match(result[0].error,/Branch collision: soren\/issue-42/);
+      assert.equal(s.status(42),"Ready");
+      assert.equal(s.state(42),undefined);
+      assert.equal(s.started.length,0);
+    }
+  }
+});
+test("unrelated branches do not collide and a collision does not consume WIP",async()=>{
+  const s=setup();
+  s.setReady([42,43]);
+  s.localRefs.add("refs/heads/soren/issue-42");
+  s.remoteRefs.add("refs/heads/soren/issue-430");
+  s.configs.set("/mock",{version:1,enabled:true,maxWip:1});
+  await s.tick("other-issue");
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.started.length,1);
+  assert.equal(s.started[0].number,43);
+  assert.equal(s.state(43).branch,"soren/issue-43");
+});
+test("unavailable live origin fails closed before reservation or claim",async()=>{
+  const s=setup();s.failBranchLookup();
+  await s.tick("lookup-failure");
+  assert.equal(s.state(42),undefined);
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.started.length,0);
+  assert.match(s.journal.get("dispatch-test/repo-42").reason,/Dispatch branch collision check: git command failed/);
+});
+test("linked legacy state does not require a branch or launch again",async()=>{
+  const s=setup();await s.tick("first");
+  const legacy=s.state(42);delete legacy.branch;s.setState(42,legacy);
+  s.localRefs.add("refs/heads/soren/issue-42");
+  s.setStatus(42,"Ready");
+  await s.tick("resume-legacy");
+  assert.equal(s.started.length,1);
+  assert.equal(s.sent.length,1);
+  assert.equal(s.state(42).branch,undefined);
+});
 test("lost native launch acknowledgement reconciles exact title without duplicate thread",async()=>{
   const s=setup();s.loseStart();
   const first=await s.tick("first");
   assert.match(first[0].error,/Dispatch failed/);
   assert.equal(s.state(42).phase,"launch-pending");
+  assert.equal(s.state(42).branch,"soren/issue-42");
+  s.localRefs.add("refs/heads/soren/issue-42");
   const second=await s.tick("second");
   assert.equal(second[0].event,"recovered");
   assert.equal(s.state(42).threadId,"thread1");
