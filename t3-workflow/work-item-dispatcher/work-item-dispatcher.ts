@@ -34,6 +34,7 @@ const norm = x => String(x ?? "").trim().toLowerCase();
 const validNumber = n => Number.isSafeInteger(n) && n > 0 && n <= 2147483647;
 const validRepo = r => typeof r === "string" && /^[\w.-]+\/[\w.-]+$/.test(r);
 const issueUrl = (repo, n) => `https://github.com/${repo}/issues/${n}`;
+const issueBranch = n => `soren/issue-${n}`;
 const io = (fn, operation = "External operation") => Effect.tryPromise({
   try: fn, catch: error => new Error(operation + ": " + journalReason(error))
 });
@@ -63,6 +64,7 @@ function validateState(n,s) {
       ![s.boardId,s.itemId,s.title,s.fingerprint].every(nonempty) ||
       ![s.cursor,s.launchedAt,s.lastReminderAt].every(nonnegative) || !strings(s.prSeen) ||
       !["launch-pending","linked"].includes(s.phase) ||
+      (s.branch !== undefined && s.branch !== issueBranch(n)) ||
       (s.phase==="linked" ? !validThreadId(s.threadId) : s.threadId!==undefined || s.pendingDelivery!==undefined))
     throw new Error("Invalid work-item state");
   if (s.pendingDelivery!==undefined) {
@@ -181,6 +183,19 @@ async function cmd(file, args, cwd) {
     // Classify the failure without publishing command arguments, stderr or credentials.
     throw new SyncError(file + " command failed" + failureCategory(error?.stderr ?? error?.message));
   }
+}
+// Check both the actual local namespace and the live origin, not stale
+// remote-tracking refs. A parent/child ref also prevents Git from creating
+// the requested branch. Never adopt, delete or overwrite a conflicting ref.
+async function branchConflict(reg, branch) {
+  const ref = "refs/heads/" + branch;
+  const prefix = "refs/heads/soren";
+  const conflicts = candidate => candidate === ref || candidate === prefix ||
+    candidate.startsWith(ref + "/");
+  const local = await cmd("git", ["for-each-ref", "--format=%(refname)", prefix], reg.project);
+  if (local.split("\n").some(conflicts)) return true;
+  const remote = await cmd("git", ["ls-remote", "--heads", "origin", prefix, ref, ref + "/*"], reg.project);
+  return remote.split("\n").some(line => conflicts(line.split("\t")[1] ?? ""));
 }
 const gh = async args => JSON.parse(await cmd("gh", args));
 async function graphql(query, vars) {
@@ -935,6 +950,9 @@ function launch(reg,item,tickId) {
     if (yield* io(() => readState(reg.repo,n),"Read work-item state")) return "tracked";
     const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
     if (initial) return initial;
+    const branch = issueBranch(n);
+    if (yield* io(() => branchConflict(reg,branch), "Dispatch branch collision check"))
+      return "branch-collision";
     // Baseline existing discussion; the first brief reads it in full.
     const cursor = yield* io(async () => lastComment(await issueComments(reg,n)), "Dispatch issue comments");
     const prepared = yield* io(async () => {
@@ -947,7 +965,7 @@ function launch(reg,item,tickId) {
     // Reserve BEFORE claim/launch. If the process dies after either side effect,
     // reconciliation looks up this exact title. Never blindly launch again.
     const reservation = { issueNumber:n, itemId:item.itemId, boardId:reg.boardId,
-      title:prepared.title, cursor:prepared.cursor, launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
+      title:prepared.title, branch, cursor:prepared.cursor, launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
       fingerprint:item.fingerprint, phase:"launch-pending" };
     yield* io(() => writeState(reg.repo,n,reservation),"Reserve work-item state");
     const rechecked = yield* io(() => preflight(reg,item), "Dispatch pre-claim recheck");
@@ -963,7 +981,7 @@ function launch(reg,item,tickId) {
     yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
     const threadId = yield* io(async () => {
       const launched = await native(reg, ["start",reg.project,briefFor(reg,n),
-        "--worktree","origin/" + reg.baseBranch,"--title",reservation.title]);
+        "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title]);
       if (!validThreadId(launched.threadId)) throw new Error("Missing native thread ID");
       return launched.threadId;
     }, "Dispatch native thread start");
@@ -1216,6 +1234,8 @@ workflow(DISPATCHER, {
         consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Dispatch failed; inspect reservation and actual status"});
       } else if(isPreflightSkip(result.value)) {
         consume(recordPreflightSkip(out,reg,item.issueNumber,result.value));
+      } else if(result.value==="branch-collision") {
+        out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Branch collision: "+issueBranch(item.issueNumber)+"; resolve existing refs before dispatch"});
       } else if(result.value==="started") {
         consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,from:item.status,event:"started"});
       } else if(result.value.endsWith("recovery-required"))
