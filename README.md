@@ -1,8 +1,26 @@
 # Coding Kit
 
-Reusable **Agent Skills** for Python backend engineering, LLM prompt design, and durable coding-agent knowledge. Each skill is self-contained under [`skills/`](skills/) and can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills).
+Reusable **Agent Skills** for reliable AI-assisted software delivery, repository knowledge management, and LLM prompt engineering.
 
-The collection is not tied to Codex: choose whichever agent your `skills` CLI supports (for example, Codex, Claude Code, or OpenCode). Host-specific hooks are optional and require separate setup.
+Coding agents can implement changes quickly, but a new session may lose important project decisions, an assumption may become an apparent fact, and a passing check may be mistaken for verified delivery. Coding Kit addresses these problems with reusable engineering practices and explicit boundaries for context, verification, and authorization.
+
+## Why Coding Kit
+
+The goal is not to make agents more autonomous at any cost. It is to make AI-assisted engineering easier to continue, review, and trust while keeping the repository's own policies authoritative.
+
+## Available skills
+
+| Skill | Problem it addresses | Approach |
+| --- | --- | --- |
+| [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Implementation, review, and delivery can drift apart. | Connect tracked work to a change request, distinguish execution from authorization, and verify delivery through project-defined gates. |
+| [`context-management`](skills/context-management/SKILL.md) | Project knowledge decays across sessions, or unverified assumptions become accepted facts. | Load context on demand, reflect on meaningful changes, and keep verified lessons separate from unresolved assumptions. |
+| [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Agent repository writes can be misattributed or fall back to human credentials. | Use explicitly declared, opt-in GitHub App identity profiles with repository-scoped authentication through GHA. |
+| [`mechanical-enforcement`](skills/mechanical-enforcement/SKILL.md) | Recurring mistakes survive prose rules and waste review effort. | Enforce durable invariants at the owning boundary and use lightweight, cost-aware CI checks for deterministic rules. |
+| [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Prompts mix stable instructions, runtime inputs, schemas, and enforcement. | Separate responsibilities and select task-specific patterns for extraction, RAG, tool agents, routers, evaluators, and coding agents. |
+
+Each skill is self-contained under [`skills/`](skills/) and can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
+
+**Design boundaries:** Skills guide engineering decisions; they do not grant permissions, replace repository policy, or guarantee correct agent behavior. Use deterministic enforcement where possible and retain explicit authorization for side effects. Optional hooks provide bounded guidance rather than automatically persisting knowledge or claiming delivery success.
 
 ## Quick start
 
@@ -35,18 +53,6 @@ npx skills add truong51972/coding-kit --skill '*' -a codex -g -y
 ```
 
 `--all` is different: it selects **all skills and all supported agents** without prompts. Use it only when that is your intention.
-
-## Available skills
-
-| Skill | Use it for |
-| --- | --- |
-| [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Flow-based software delivery: tracked work items, implementation/continuation, backlog, Kanban, PR/MR review, blockers and verified delivery; no imposed Scrum, sprints or estimates. |
-| [`context-management`](skills/context-management/SKILL.md) | Lazy-loaded repository context, proactive REFLECT, decision-relevant assumptions, verified experiences, Smart SYNC, and optional continuity/failure-guard hooks. |
-| [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Opt-in GitHub App identity profiles and repository-scoped Git/GH authentication through standalone GHA. |
-| [`mechanical-enforcement`](skills/mechanical-enforcement/SKILL.md) | Turn engineering invariants into deterministic guardrails and design lightweight, minute-aware CI checks. |
-| [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Production system/developer prompts for structured extraction, RAG, tool agents, routers, evaluators, and coding agents. |
-
-Skills have task-specific references and, where needed, helper scripts, hook adapters, examples, or tests. The agent should load relevant references on demand rather than ingesting every file.
 
 ## Discover, manage, and update
 
