@@ -5,7 +5,7 @@ Dispatch GitHub Project work to native T3 conversations, route human feedback, a
 ## Setup and operation
 
 1. Install [T3 Code v0.1.16](https://github.com/pingdotgg/t3code/blob/v0.1.16/skills/t3-workflows/SKILL.md), the [GitHub Agent Identity](../../skills/github-agent-identity/SKILL.md) and [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md) skills, and configure the local [GHA profile](../../skills/github-agent-identity/README.md). Verify native human `gh` Project access and GHA repository access.
-2. Stop automatic dispatch and drain active dispatcher runs. Deploy `work-item-dispatcher.ts` to `~/.t3/workflows/`. Preserve the existing registry and JSON state when upgrading this dispatcher. For migration from an older native-store implementation, reconcile unfinished work and reservations manually before starting fresh.
+2. Stop automatic dispatch and drain active dispatcher runs. Deploy `work-item-dispatcher.ts` to `~/.t3/workflows/`. Preserve the existing registry and JSON state when upgrading this dispatcher. Drain unfinished workflow runs before replacing the native SDK definition. For migration from an older native-store implementation, reconcile unfinished work and reservations manually before starting fresh.
 3. Add the primary checkout to T3, create the root configuration below, then register it from the primary checkout.
 
 ```bash
@@ -16,12 +16,11 @@ Use `{"removeProject":"/absolute/path"}` to unregister; existing mappings are re
 
 ## Configuration
 
-Create `t3-workflow.json` in the repository root. JSON v1 remains supported; v2 enables routing. Delete the obsolete `t3-workflow.yaml` after migrating. Keep native T3's separate `t3.json`. No npm packages required.
+Create `t3-workflow.json` in the repository root. Use the single current configuration schema; remove any old `version` field. Delete the obsolete `t3-workflow.yaml` after migrating. Keep native T3's separate `t3.json`. No npm packages required.
 
 ```json
 {
   "$schema": "https://raw.githubusercontent.com/truong51972/coding-kit/main/t3-workflow/work-item-dispatcher/t3-workflow.schema.json",
-  "version": 2,
   "enabled": true,
   "maxWip": 3,
   "routing": {
