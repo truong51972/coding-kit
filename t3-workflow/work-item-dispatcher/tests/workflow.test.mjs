@@ -529,6 +529,93 @@ test("In Review discovers blocked feedback, retries after guard clears, and neve
   assert.equal(s.state(42).prSeen.length,1);
   await assert.rejects(s.tick("no-repeat"),/No actionable/);
 });
+function nativeWatcherFixture(s,t) {
+  Object.assign(t,{
+    status:"waiting",activeRunId:null,latestRunId:"historical",
+    pendingRequestCount:0,blockedOnThreadWait:null,archived:false,settled:false,snoozed:false,
+    pullRequests:[{repository:s.repo,number:302,url:"https://github.com/"+s.repo+"/pull/302",watching:true,state:"open"}],
+    pendingBackgroundTasks:[{taskId:"pull-request-watch:github.com/"+s.repo+"#302",kind:"monitor",description:"Watching pull request #302",awaited:true}]
+  });
+}
+test("observed native PR monitor payload allows feedback in both active board states",async()=>{
+  for(const board of ["In Progress","In Review"]) {
+    const s=setup();await s.tick("first");s.setStatus(42,board);
+    const t=s.threads.get("thread1");nativeWatcherFixture(s,t);
+    s.addComment(101,10101,"User",302);
+    assert.equal((await s.tick("watch-feedback"))[0].event,"pr-feedback");
+    assert.equal(s.sent.length,1);assert.equal(s.sent[0].id,"thread1");
+    assert.match(s.sent[0].message,/#issuecomment-101/);
+    assert.equal(s.sent[0].delivery,"started");
+    assert.equal(t.pullRequests[0].watching,true);
+    assert.equal(s.status(42),board);
+    assert.equal(s.state(42).prSeen.length,1);
+    await assert.rejects(s.tick("no-repeat"),/No actionable/);
+    assert.equal(s.sent.length,1);
+  }
+});
+test("only verified native PR monitors are exempt; mixed work and pending input remain guarded",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");nativeWatcherFixture(s,t);recoveryFixture(s,t);
+  const [watch]=t.pendingBackgroundTasks;
+  s.addComment(101,10101,"User",302);
+  for(const tasks of [
+    [watch,{taskId:"other",kind:"command"}],
+    [{...watch,kind:"command"}],
+    [{...watch,taskId:"pull-request-watch:github.com/"+s.repo+"#303"}],
+    [{...watch,taskId:"pull-request-watch:github.com/other/repo#302"}]
+  ]) {
+    t.pendingBackgroundTasks=tasks;
+    const r=await s.tick("blocked-"+JSON.stringify(tasks));
+    assert.equal(r[0].deferred,"feedback");
+    assert.deepEqual(Array.from(r[0].blockingReasons),["pendingBackgroundTasks"]);
+    assert.equal(s.state(42).prSeen.length,0);assert.equal(s.sent.length,0);
+  }
+  t.pendingBackgroundTasks=[watch];t.pullRequests[0].watching=false;
+  assert.equal((await s.tick("not-watching"))[0].deferred,"feedback");
+  t.pullRequests[0].watching=true;t.pendingRequestCount=1;
+  const pending=await s.tick("pending-input");
+  assert.deepEqual(Array.from(pending[0].blockingReasons),["pendingRequestCount"]);
+  assert.equal(s.sent.length,0);assert.equal(s.state(42).prSeen.length,0);
+  t.pendingRequestCount=0;
+  assert.equal((await s.tick("guard-cleared"))[0].event,"pr-feedback");
+  assert.equal(s.sent.length,1);
+});
+test("watcher-only Waiting permits idle recovery in Progress but not Review",async()=>{
+  for(const board of ["In Progress","In Review"]) {
+    const s=setup();await s.tick("first");s.setStatus(42,board);
+    const t=s.threads.get("thread1");nativeWatcherFixture(s,t);recoveryFixture(s,t);
+    if(board==="In Review") {
+      await assert.rejects(s.tick("review-wait"),/No actionable/);
+      assert.equal(s.sent.length,0);
+    } else {
+      assert.equal((await s.tick("watch-recovery"))[0].event,"reminded");
+      assert.equal(s.sent.length,1);assert.equal(s.sent[0].id,"thread1");
+      assert.equal(t.pullRequests[0].watching,true);
+      await assert.rejects(s.tick("cooldown"),/No actionable/);
+    }
+  }
+});
+test("deferred feedback does not starve due recovery if the guard clears",async()=>{
+  for(const kind of ["issue","pr"]) {
+    const s=setup();await s.tick("first");
+    const t=s.threads.get("thread1");nativeWatcherFixture(s,t);recoveryFixture(s,t);
+    t.pendingRequestCount=1;
+    if(kind==="issue") s.addComment(101);
+    else s.addComment(101,10101,"User",302);
+    let reads=0;
+    s.onThreadRead(()=>{if(++reads===3)t.pendingRequestCount=0;});
+    const r=await s.tick("deferred-recovery");
+    assert.equal(r[0].event,"reminded");assert.equal(r[0].deferred,"feedback");
+    assert.deepEqual(Array.from(r[0].blockingReasons),["pendingRequestCount"]);
+    assert.equal(s.state(42).cursor,0);assert.equal(s.state(42).prSeen.length,0);
+    assert.equal(s.sent.length,1);
+    s.onThreadRead(()=>{});
+    const retry=await s.tick("retry-feedback");
+    assert.equal(retry[0].event,kind==="issue"?"comments":"pr-feedback");
+    assert.equal(s.sent.length,2);
+    await assert.rejects(s.tick("no-repeat"),/No actionable/);
+  }
+});
 test("replayed route step rereads durable state instead of repeating a sent event",async()=>{
   const s=setup();await s.tick("first");
   const old={...s.state(42)};
