@@ -46,6 +46,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const closedIssues=new Set(), issueReadFailures=new Map();
   const localRefs = new Set(), remoteRefs = new Set();
   let failBranchLookup = false;
+  const dirtyPaths=new Set(), workspaceCommits=new Map();
+  const sourceCommit="a".repeat(40);
   let failStateRename=false;
   const configs = new Map([[project, {enabled:true}]]), yamlConfigs=new Map();
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
@@ -110,7 +112,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         const number=Number(/#(\d+)/.exec(title)[1]);
         assert.equal(statuses.get(number),"In Progress");
         const id="thread"+(started.length+1);
-        threads.set(id,nativeThread(id,title));
+        const branch=args[args.indexOf("--branch")+1];
+        threads.set(id,{...nativeThread(id,title),projectId:"project",branch,worktreePath:"/worktree-"+id});
         started.push({id,args,number});
         if(failStart) {failStart=false;throw Error("Lost start acknowledgement");}
         value={threadId:id,runId:"native"+id};
@@ -146,7 +149,14 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         }
       }
     } else if (file === "git") {
-      if (args[0] === "rev-parse") value = args.includes("--show-toplevel") ? opts.cwd : opts.cwd + "/.git";
+      if (args[0] === "rev-parse") {
+        value=args.includes("--show-toplevel")?opts.cwd:
+          args.includes("HEAD^{commit}")?(workspaceCommits.get(opts.cwd)??sourceCommit):
+          opts.cwd.startsWith("/worktree")?"/mock/.git":opts.cwd+"/.git";
+      }
+      else if(args[0]==="symbolic-ref") value=[...threads.values()].find(t=>t.worktreePath===opts.cwd)?.branch;
+      else if(args[0]==="status") value=dirtyPaths.has(opts.cwd)?"?? local.txt":"";
+      else if(args[0]==="merge-base") {assert.equal(args[1],"--is-ancestor");value="";}
       else if (args[0] === "remote") value = opts.cwd === "/second" ? "https://github.com/test/second.git" : "https://github.com/test/repo.git";
       else if (args[0] === "for-each-ref") value = [...localRefs].join("\n");
       else if (args[0] === "ls-remote") {
@@ -258,7 +268,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
     failStateRename:()=>{failStateRename=true;},
-    localRefs, remoteRefs, failBranchLookup:()=>{failBranchLookup=true;},
+    localRefs, remoteRefs, dirtyPaths, workspaceCommits, sourceCommit, failBranchLookup:()=>{failBranchLookup=true;},
     tick:(id,input={})=>run(api.dispatchTick(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
@@ -287,7 +297,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,6);
+  assert.equal(s.dispatcher.opts.version,7);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1281,19 +1291,72 @@ test("quota exhausted resumes once using a native profile, then pauses instead o
   assert.equal(s.sent.length,1);
   assert.equal(s.status(42),"In Progress");
 });
-test("settle does not restart until Ready and missing native MCP capability fails closed",async()=>{
-  const s=setup();
-  await s.tick("start");
-  const t=s.threads.get("thread1");
-  Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
+test("settled Ready starts a fresh native worktree from the exact old commit",async()=>{
+  const s=setup();await s.tick("start");
+  const old=s.threads.get("thread1");
+  old.settled=true;
   await assert.rejects(s.tick("settled"),/No actionable/);
   s.setStatus(42,"Ready");
-  delete t.pendingBackgroundTasks; // Native thread detail omits an empty task list.
+  delete old.pendingBackgroundTasks;
   const out=await s.tick("ready");
-  assert.equal(out[0].error,"replacement-client-required");
-  assert.equal(s.status(42),"Ready");
-  assert.equal(s.started.length,1);
+  assert.equal(out[0].event,"redispatched");
+  assert.equal(s.status(42),"In Progress");
+  assert.equal(s.started.length,2);
   assert.equal(s.sent.length,0);
+  const args=s.started[1].args;
+  assert.equal(args[args.indexOf("--worktree")+1],s.sourceCommit);
+  assert.equal(args[args.indexOf("--branch")+1],"soren/issue-42-resume-1");
+  assert.match(args[3],/Do not create a duplicate PR/);
+  assert.match(args[3],/non-force push to its verified head/);
+  assert.equal(s.state(42).threadId,"thread2");
+  assert.equal(s.state(42).branch,"soren/issue-42-resume-1");
+  assert.deepEqual(s.state(42).previousThreadIds,["thread1"]);
+  assert.equal(s.state(42).replacement,undefined);
+  assert.notEqual(s.threads.get("thread2").worktreePath,old.worktreePath);
+  assert.equal(old.settled,true);
+  s.threads.get("thread2").settled=true;
+  s.setStatus(42,"Ready");
+  await s.tick("second-resume");
+  assert.equal(s.state(42).branch,"soren/issue-42-resume-2");
+  assert.deepEqual(s.state(42).previousThreadIds,["thread1","thread2"]);
+});
+
+test("dirty source defers redispatch without claiming or launching",async()=>{
+  const s=setup();await s.tick("start");
+  const old=s.threads.get("thread1");old.settled=true;
+  s.dirtyPaths.add(old.worktreePath);s.setStatus(42,"Ready");
+  const out=await s.tick("dirty");
+  assert.equal(out[0].deferred,"redispatch");
+  assert.ok(out[0].blockingReasons.includes("uncommittedChanges"));
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.state(42).replacement,undefined);
+  assert.equal(s.started.length,1);
+  s.dirtyPaths.clear();
+  assert.equal((await s.tick("clean"))[0].event,"redispatched");
+});
+test("replacement branch collision fails closed before board claim",async()=>{
+  const s=setup();await s.tick("start");
+  s.threads.get("thread1").settled=true;s.setStatus(42,"Ready");
+  s.localRefs.add("refs/heads/soren/issue-42-resume-1");
+  const out=await s.tick("collision");
+  assert.ok(out[0].blockingReasons.includes("replacementBranchCollision"));
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.state(42).replacement,undefined);
+  assert.equal(s.started.length,1);
+});
+test("lost native replacement acknowledgement recovers exact thread without duplicate launch",async()=>{
+  const s=setup();await s.tick("start");
+  s.threads.get("thread1").settled=true;s.setStatus(42,"Ready");
+  s.loseStart();
+  const out=await s.tick("lost");
+  assert.match(out[0].error,/Thread coordination failed/);
+  assert.equal(s.state(42).replacement.branch,"soren/issue-42-resume-1");
+  assert.equal(s.state(42).threadId,"thread1");
+  assert.equal(s.started.length,2);
+  assert.equal((await s.tick("recover"))[0].event,"redispatched");
+  assert.equal(s.state(42).threadId,"thread2");
+  assert.equal(s.state(42).replacement,undefined);
+  assert.equal(s.started.length,2);
 });
 
 test("unacknowledged model configuration is not blindly repeated",async()=>{
