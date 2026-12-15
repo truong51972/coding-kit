@@ -1308,7 +1308,8 @@ test("settled Ready uses ordinary native launch and appends only the previous wo
   assert.equal(args[args.indexOf("--branch")+1],"soren/issue-42-resume-1");
   assert.equal(args[3],s.started[0].args[3]+"\n\nPrevious worktree: "+JSON.stringify(old.worktreePath)+
     ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.");
-  assert.ok(!args[3].includes("thread1"));
+  // The mock worktree path includes the thread ID; only reject a separate ID in the brief.
+  assert.ok(!args[3].replace(JSON.stringify(old.worktreePath),"").includes(old.threadId));
   assert.equal(s.state(42).threadId,"thread2");
   assert.equal(s.state(42).branch,"soren/issue-42-resume-1");
   assert.deepEqual(s.state(42).previousThreadIds,["thread1"]);
