@@ -253,7 +253,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     },
     readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replace("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseYamlConfig,parseProfile,quotaExhausted};', ctx);
+  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseYamlConfig,parseProfile,quotaExhausted};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
