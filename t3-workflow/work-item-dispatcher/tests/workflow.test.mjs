@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { createRequire } from "node:module";
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -48,7 +47,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const localRefs = new Set(), remoteRefs = new Set();
   let failBranchLookup = false;
   let failStateRename=false;
-  const configs = new Map([[project, {version:1,enabled:true}]]), yamlConfigs=new Map();
+  const configs = new Map([[project, {enabled:true}]]), yamlConfigs=new Map();
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
@@ -240,7 +239,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
     URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
-    createRequire:()=>createRequire(import.meta.url),
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
@@ -253,7 +251,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     },
     readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseYamlConfig,parseProfile,quotaExhausted};', ctx);
+  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
@@ -289,7 +287,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,4);
+  assert.equal(s.dispatcher.opts.version,5);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -331,7 +329,7 @@ test("unrelated branches do not collide and a collision does not consume WIP",as
   s.setReady([42,43]);
   s.localRefs.add("refs/heads/soren/issue-42");
   s.remoteRefs.add("refs/heads/soren/issue-430");
-  s.configs.set("/mock",{version:1,enabled:true,maxWip:1});
+  s.configs.set("/mock",{enabled:true,maxWip:1});
   await s.tick("other-issue");
   assert.equal(s.status(42),"Ready");
   assert.equal(s.started.length,1);
@@ -785,10 +783,10 @@ test("ambiguous recovery send keeps reservation and is never blindly retried",as
 });
 test("recovery config defaults to ten minutes and supports explicit legacy hours",()=>{
   const {api}=setup();
-  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true}).policy.reminderMs,600000);
-  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderMinutes:0}}).policy.reminderMs,0);
-  assert.equal(api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderHours:2}}).policy.reminderMs,7200000);
-  assert.throws(()=>api.resolveRepositoryConfig({version:1,enabled:true,events:{idleReminderHours:2,idleReminderMinutes:10}}));
+  assert.equal(api.resolveRepositoryConfig({enabled:true}).policy.reminderMs,600000);
+  assert.equal(api.resolveRepositoryConfig({enabled:true,events:{idleReminderMinutes:0}}).policy.reminderMs,0);
+  assert.equal(api.resolveRepositoryConfig({enabled:true,events:{idleReminderHours:2}}).policy.reminderMs,7200000);
+  assert.throws(()=>api.resolveRepositoryConfig({enabled:true,events:{idleReminderHours:2,idleReminderMinutes:10}}));
 });
 test("board WIP capacity counts in-progress and in-review work",async()=>{
   const s=setup();s.setReady([42,43,44,45,46]);
@@ -1103,9 +1101,9 @@ test("operation journal reports sanitized comments, discovery, claim and start e
 
 test("explicit registry respects opt-in and does not scan arbitrary folders", async()=>{
   const s=setup();
-  s.configs.set("/second",{version:1,enabled:true,maxWip:1});
-  s.configs.set("/disabled",{version:1,enabled:false});
-  s.configs.set("/unregistered",{version:1,enabled:true});
+  s.configs.set("/second",{enabled:true,maxWip:1});
+  s.configs.set("/disabled",{enabled:false});
+  s.configs.set("/unregistered",{enabled:true});
   s.setRegistry({projects:["/mock","/disabled","/second"]});
   const rows=await s.api.registry();
   assert.deepEqual(Array.from(rows,x=>x.registration.repo),["test/repo","test/second"]);
@@ -1113,20 +1111,20 @@ test("explicit registry respects opt-in and does not scan arbitrary folders", as
 });
 test("strict policy validation and hot reload of repository WIP",async()=>{
   const s=setup();
-  assert.throws(()=>s.api.resolveRepositoryConfig({version:1,enabled:true,propertyAuthors:["anyone"]}),/Invalid/);
-  assert.throws(()=>s.api.resolveRepositoryConfig({version:1,enabled:true,board:{statuses:{ready:"Blocked"}}}),/Duplicate/);
-  assert.throws(()=>s.api.resolveRepositoryConfig({version:1,enabled:true,maxWip:0}),/Invalid/);
-  s.configs.set("/mock",{version:1,enabled:true,maxWip:1});
+  assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,propertyAuthors:["anyone"]}),/Invalid/);
+  assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,board:{statuses:{ready:"Blocked"}}}),/Duplicate/);
+  assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,maxWip:0}),/Invalid/);
+  s.configs.set("/mock",{enabled:true,maxWip:1});
   s.setReady([42,43,44]);
   await s.tick("limited");
   assert.equal(s.started.length,1);
-  s.configs.set("/mock",{version:1,enabled:true,maxWip:2});
+  s.configs.set("/mock",{enabled:true,maxWip:2});
   await s.tick("increased");
   assert.equal(s.started.length,2);
 });
 test("duplicate registered repository does not dispatch",async()=>{
   const s=setup();
-  s.configs.set("/duplicate",{version:1,enabled:true});
+  s.configs.set("/duplicate",{enabled:true});
   s.setRegistry({projects:["/mock","/duplicate"]});
   const result=await s.tick("duplicate");
   assert.ok(result.every(x=>x.error==="Duplicate repository registration"));
@@ -1134,7 +1132,7 @@ test("duplicate registered repository does not dispatch",async()=>{
 });
 test("invalid configuration isolates the project and never claims uncertain global capacity",async()=>{
   const s=setup();
-  s.configs.set("/second",{version:1,enabled:true,maxWip:0});
+  s.configs.set("/second",{enabled:true,maxWip:0});
   s.setRegistry({projects:["/mock","/second"]});
   const result=await s.tick("invalid");
   assert.ok(result.some(x=>x.error==="Invalid or unreadable T3 project configuration"));
@@ -1233,34 +1231,41 @@ test("missing board item is not proof of closure",async()=>{
 
 test("initial brief preserves custom project status mapping without skill rule duplication",()=>{
   const s=setup();
-  const config=s.api.resolveRepositoryConfig({version:1,enabled:true,board:{statuses:{backlog:"Ideas",ready:"Approved",inProgress:"Doing",inReview:"Reviewing",blocked:"Waiting"}}});
+  const config=s.api.resolveRepositoryConfig({enabled:true,board:{statuses:{backlog:"Ideas",ready:"Approved",inProgress:"Doing",inReview:"Reviewing",blocked:"Waiting"}}});
   const brief=s.api.briefFor({...s.reg,policy:config.policy},42);
   assert.match(brief,/verified its Doing status/);
   assert.match(brief,/Ideas, Approved, Doing, Reviewing, Waiting/);
 });
 
-test("strict YAML routing profiles and reasoning mapping",()=>{
+test("JSON routing profiles and reasoning mapping without config version",async()=>{
   const s=setup();
-  const raw='version: 2\nenabled: true\nmaxWip: 3\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n    - "[opencode]ember:high"\n';
-  const p=s.api.resolveRepositoryConfig(s.api.parseYamlConfig(raw)).policy;
+  const value={$schema:"https://example.test/schema.json",enabled:true,maxWip:3,
+    routing:{profile:["[codex]gpt-6-luna:high","[opencode]ember:high"]}};
+  s.configs.set("/mock",value);
+  const rows=await s.api.registry();
+  const p=rows[0].registration.policy;
   assert.equal(p.profiles.length,2);
   assert.equal(s.api.parseProfile(p.profiles[0]).options[0].id,"reasoningEffort");
   assert.equal(s.api.parseProfile(p.profiles[1]).model,"opencode/ember");
   assert.equal(s.api.parseProfile(p.profiles[1]).options[0].id,"variant");
-  for(const bad of ['version: 2\nversion: 2\n','a: &x 1\nb: *x\n','a: !foo hi\n'])
-    assert.throws(()=>s.api.parseYamlConfig(bad));
+  for(const version of [1,2,3]) assert.throws(()=>s.api.resolveRepositoryConfig({...value,version}),/Invalid/);
+  assert.throws(()=>s.api.resolveRepositoryConfig({...value,$schema:42}));
+  assert.throws(()=>s.api.resolveRepositoryConfig({...value,routing:{profile:["[codex]same:high","[codex]same:medium"]}}));
 });
-test("YAML and legacy JSON are mutually exclusive",async()=>{
+test("stale YAML fails closed with an actionable reason, with or without JSON",async()=>{
   const s=setup();
-  s.yamlConfigs.set("/mock","version: 2\nenabled: true\n");
-  const result=await s.tick("conflict");
-  assert.match(result[0].error,/configuration/);
-  assert.equal(s.started.length,0);
+  s.yamlConfigs.set("/mock","enabled: true");
+  for(const withJson of [true,false]) {
+    if(!withJson)s.configs.delete("/mock");
+    const result=await s.tick("stale-"+withJson);
+    assert.match(result[0].error,/configuration/);
+    assert.match(result[0].reason,/Remove t3-workflow.yaml/);
+    assert.equal(s.started.length,0);
+  }
 });
 test("quota exhausted resumes once using a native profile, then pauses instead of reminders",async()=>{
   const s=setup();
-  s.configs.delete("/mock");
-  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  s.configs.set("/mock",{enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"Provider error: free quota exhausted",updatedAt:new Date(Date.now()-3600000).toISOString()});
@@ -1292,8 +1297,7 @@ test("settle does not restart until Ready and missing native MCP capability fail
 
 test("unacknowledged model configuration is not blindly repeated",async()=>{
   const s=setup();
-  s.configs.delete("/mock");
-  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  s.configs.set("/mock",{enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"quota exhausted"});

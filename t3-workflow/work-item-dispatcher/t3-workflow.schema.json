@@ -4,11 +4,10 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
-    "version": {
-      "enum": [
-        1,
-        2
-      ]
+    "$schema": {
+      "type": "string",
+      "pattern": "\\S",
+      "description": "Editor schema reference only; not fetched by the dispatcher."
     },
     "enabled": {
       "type": "boolean"
@@ -119,35 +118,14 @@
           "items": {
             "type": "string",
             "maxLength": 256,
-            "pattern": "^\\[[a-zA-Z0-9_.-]+\\][a-zA-Z0-9_./-]+(?::[a-zA-Z0-9_-]+)?$"
-          }
+            "pattern": "^(?:\\[(?:codex|opencode)\\][a-zA-Z0-9_./-]+(?::[a-zA-Z0-9_-]+)?|\\[[a-zA-Z0-9_.-]+\\][a-zA-Z0-9_./-]+)$"
+          },
+          "description": "Ordered native profiles; runtime rejects repeated provider/model pairs (including OpenCode shorthand aliases) even with different reasoning variants."
         }
       }
     }
   },
   "required": [
-    "version",
     "enabled"
-  ],
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "version": {
-            "const": 1
-          }
-        },
-        "required": [
-          "version"
-        ]
-      },
-      "then": {
-        "not": {
-          "required": [
-            "routing"
-          ]
-        }
-      }
-    }
   ]
 }

@@ -4,7 +4,6 @@ import { realpath, lstat, readFile, writeFile, rename, unlink, mkdir, readdir } 
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 
 const { workflow, step, every, title, skip } = T3;
@@ -307,21 +306,10 @@ function validQuotaRecovery(r) {
     (r.configureAttempted===undefined||typeof r.configureAttempted==="boolean") &&
     (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
 }
-function parseYamlConfig(raw, parser) {
-  // Use the maintained YAML 1.2 parser, not a hand-written subset.
-  const yaml=parser??createRequire(import.meta.url)("yaml");
-  const d=yaml.parseDocument(raw,{version:"1.2",schema:"core",uniqueKeys:true,strict:true});
-  if(d.errors.length||d.warnings.length) throw new Error("Invalid workflow YAML");
-  yaml.visit(d,{
-    Alias(){throw new Error("YAML aliases are not supported");},
-    Node(_key,node){if(node.anchor||node.tag)throw new Error("YAML anchors or tags are not supported");},
-    Pair(_key,pair){if(pair.key?.value==="<<")throw new Error("YAML merge keys are not supported");},
-  });
-  return d.toJS({maxAliasCount:0});
-}
 function resolveRepositoryConfig(value) {
-  const c = exactKeys(value, ["version", "enabled", "provider", "maxWip", "board", "events", "routing"]);
-  if (![1,2].includes(c.version) || (c.version===1 && c.routing!==undefined) || typeof c.enabled !== "boolean" ||
+  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "board", "events", "routing"]);
+  if ((c.$schema !== undefined && (typeof c.$schema !== "string" || !c.$schema.trim())) ||
+      typeof c.enabled !== "boolean" ||
       (c.provider !== undefined && c.provider !== "github"))
     throw new Error("Invalid workflow configuration");
   const board = c.board === undefined ? {} : exactKeys(c.board, ["id", "statuses", "priorityField"]);
@@ -371,21 +359,24 @@ function resolveRepositoryConfig(value) {
     throw new Error("Duplicate workflow status");
   return { enabled: c.enabled, boardId: label(board.id, undefined), policy: p };
 }
+class RepositoryConfigError extends Error {}
 async function repositoryConfig(project) {
-  const found=[];
-  for(const name of ["t3-workflow.json","t3-workflow.yaml"]) {
-    const path=project+"/"+name;
-    let stat;
-    try {stat=await lstat(path);}catch(e){if(e?.code==="ENOENT")continue;throw e;}
-    if(!stat.isFile()||stat.size>65536)throw new Error("Invalid workflow configuration file");
-    found.push({name,path});
+  // Reject stale YAML explicitly instead of silently disabling or selecting a config.
+  try {
+    await lstat(project+"/t3-workflow.yaml");
+    throw new RepositoryConfigError("Remove t3-workflow.yaml; only t3-workflow.json is supported");
+  } catch (e) {
+    if(e?.code!=="ENOENT")throw e;
   }
-  if(found.length>1)throw new Error("Conflicting workflow configuration files");
-  if(!found.length)return null;
-  const {name,path}=found[0],raw=await readFile(path,"utf8");
-  const value=name.endsWith(".yaml")?parseYamlConfig(raw):JSON.parse(raw);
-  if(value?.version!==(name.endsWith(".yaml")?2:1))throw new Error("Invalid workflow configuration version");
-  return resolveRepositoryConfig(value);
+  const path=project+"/t3-workflow.json";
+  let stat;
+  try { stat=await lstat(path); } catch(e) { if(e?.code==="ENOENT")return null; throw e; }
+  if(!stat.isFile()||stat.size>65536)throw new RepositoryConfigError("Expected a regular t3-workflow.json file no larger than 64 KiB");
+  const raw=await readFile(path,"utf8");
+  let value;
+  try { value=JSON.parse(raw); } catch { throw new RepositoryConfigError("Invalid JSON syntax in t3-workflow.json"); }
+  try { return resolveRepositoryConfig(value); }
+  catch { throw new RepositoryConfigError("Invalid t3-workflow.json fields; use the current schema and remove obsolete fields"); }
 }
 // Trust is host-owned. Default to the authenticated native gh human, not the repository author.
 async function hostTrust() {
@@ -452,8 +443,9 @@ async function registry() {
         await listThreads({project}); // Fail closed if no native project resolves.
         configs.push({project, config});
       }
-    } catch {
-      result.push({error: "Invalid or unreadable T3 project configuration", project: path});
+    } catch (e) {
+      result.push({error: "Invalid or unreadable T3 project configuration", project: path,
+        ...(e instanceof RepositoryConfigError?{reason:e.message}:{})});
     }
   }
   if (!configs.length) return result.length ? result : [{error:"No enabled registered projects", help:registrationHelp}];
@@ -1448,7 +1440,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
   });
 }
 workflow(DISPATCHER, {
-  version: 4, concurrency: 1,
+  version: 5, concurrency: 1,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {
