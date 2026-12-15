@@ -832,22 +832,49 @@ async function readThread(reg, threadId, messages = 0) {
 // T3 v0.1.16 detailActiveRunId can expose a historical waiting run even
 // when the shell has no active run. Keep reminders conservative, but
 // let native queue-mode delivery handle explicit feedback in that state.
+// A native PR watch is a long-lived monitor, not execution work. Only exempt
+// the exact task ID of a verified, currently watched, linked GitHub PR.
+function hasBlockingBackgroundTasks(t) {
+  const tasks = t.pendingBackgroundTasks ?? [];
+  if (!Array.isArray(tasks)) return true;
+  const linked = [...(t.pullRequests ?? []), ...(t.linkedPullRequest ? [t.linkedPullRequest] : [])];
+  const watchers = new Set(linked.filter(p => p && p.watching === true &&
+    validRepo(p.repository) && validNumber(p.number) &&
+    norm(p.url) === norm("https://github.com/" + p.repository + "/pull/" + p.number))
+    .map(p => "pull-request-watch:github.com/" + norm(p.repository) + "#" + p.number));
+  return tasks.some(task => !task || task.kind !== "monitor" ||
+    typeof task.taskId !== "string" || !watchers.has(task.taskId.toLowerCase()));
+}
 function quiescentWait(t) {
   return t.status === "waiting" && t.activeRunId === null &&
-    !(t.pendingBackgroundTasks ?? []).length;
+    !hasBlockingBackgroundTasks(t);
+}
+function sendBlockingReasons(t, feedback = false) {
+  const reasons = [];
+  for (const flag of ["archived", "settled", "snoozed", "blockedOnThreadWait"])
+    if (t[flag]) reasons.push(flag);
+  if (t.pendingRequestCount !== 0) reasons.push("pendingRequestCount");
+  if (!["idle", "completed", "failed", "cancelled", "interrupted", "preparing", "starting", "running", "queued"].includes(t.status)) {
+    if (t.status !== "waiting") reasons.push("unsupportedStatus");
+    else {
+      if (hasBlockingBackgroundTasks(t)) reasons.push("pendingBackgroundTasks");
+      if (!feedback && t.activeRunId !== null) reasons.push("activeRunId");
+    }
+  }
+  return reasons;
 }
 function canSend(t, feedback = false) {
-  return !t.archived && !t.settled && !t.snoozed && !t.blockedOnThreadWait &&
-    t.pendingRequestCount === 0 && (["idle", "completed", "failed", "cancelled", "interrupted", "preparing", "starting", "running", "queued"].includes(t.status) ||
-      quiescentWait(t) ||
-      (feedback && t.status === "waiting" && !(t.pendingBackgroundTasks ?? []).length));
+  return sendBlockingReasons(t, feedback).length === 0;
 }
 function canRemind(t) {
   // Cancelled may be an explicit user stop. Do not automatically restart it.
   return canSend(t) && (["idle", "completed", "failed", "interrupted"].includes(t.status) ||
       quiescentWait(t)) &&
-    t.activeRunId === null && !(t.pendingBackgroundTasks ?? []).length;
+    t.activeRunId === null && !hasBlockingBackgroundTasks(t);
 }
+const feedbackDeferred = t => "feedback-deferred:" + sendBlockingReasons(t, true).join(",");
+const isFeedbackDeferred = result => result === "feedback-deferred" || result.startsWith("feedback-deferred:");
+const deferredReasons = result => result.split(":")[1]?.split(",").filter(Boolean) ?? [];
 function dueRecovery(reg,state,t,now) {
   const updated = Date.parse(t.updatedAt);
   return canRemind(t) && policy(reg).reminderMs > 0 && Number.isFinite(updated) &&
@@ -1011,9 +1038,9 @@ function deliver(reg,state,event,claimItem = null) {
       throw new Error("Delivery reservation changed");
     // Check before reserving. Recheck immediately before the native send below.
     const feedback = event.kind === "comments" || event.kind === "pr-feedback";
-    const deferred = feedback ? "feedback-deferred" : "waiting";
+    const deferred = t => feedback ? feedbackDeferred(t) : "waiting";
     const latest = (yield* io(() => readThread(reg,state.threadId), "Delivery thread check")).thread;
-    if (!canSend(latest,feedback)) return deferred;
+    if (!canSend(latest,feedback)) return deferred(latest);
     if (event.kind === "reminded" && !(yield* io(()=>recoveryStillDue(reg,state,latest),"Recovery preflight"))) return "unchanged";
     if (claimItem) {
       const initial = yield* io(() => preflight(reg,claimItem), "Resume preflight");
@@ -1051,7 +1078,7 @@ function deliver(reg,state,event,claimItem = null) {
     if (!canSend(sendable,feedback) || !stillDue) {
       if (claimItem) return "delivery-recovery-required"; // Board claim already happened.
       yield* io(()=>writeState(reg.repo,n,state),"Release unsent reservation");
-      return deferred;
+      return deferred(sendable);
     }
     yield* io(async () => {
       const sent = await sendMessage(reg,state.threadId,formatWorkflowMessage(event));
@@ -1124,7 +1151,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
         patch:{fingerprint:eligible.fingerprint,lastReminderAt:now},
         message:"Work item is eligible to resume. Reconcile its current state and continue."},eligible);
     }
-    let batch = {trusted: [], cursor: state.cursor}, feedbackError;
+    let batch = {trusted: [], cursor: state.cursor}, feedbackError, deferredFeedback;
     try {
       if (policy(reg).routeIssueFeedback)
         batch = yield* io(async () => commentBatch(reg,await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback");
@@ -1133,16 +1160,17 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     }
     if (batch.trusted.length) {
       const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
-      return yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
+      const result = yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
         patch:{cursor:batch.cursor,lastReminderAt:now},
         message:"New issue feedback:\n" + links.join("\n")});
-    }
-    if (batch.cursor !== state.cursor) {
+      if (!isFeedbackDeferred(result)) return result;
+      deferredFeedback = result;
+    } else if (batch.cursor !== state.cursor) {
       state = {...state,cursor:batch.cursor};
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Persist comment cursor");
     }
     let feedback = [];
-    if (!feedbackError) {
+    if (!feedbackError && !deferredFeedback) {
       try {
         feedback = yield* io(() => prFeedback(reg,t,state), "Read PR feedback");
       } catch (error) {
@@ -1150,19 +1178,29 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
       }
     }
     if(feedback.length) {
-      return yield* deliver(reg,state,{kind:"pr-feedback",key:"pr-feedback-"+tickId,
+      const result = yield* deliver(reg,state,{kind:"pr-feedback",key:"pr-feedback-"+tickId,
         patch:{prSeen:[...(state.prSeen??[]),...feedback.map(e=>e.key)],lastReminderAt:now},
         message:"New pull request feedback (may overlap native watcher events):\n"+feedback.map(e=>e.url).join("\n")});
+      if (!isFeedbackDeferred(result)) return result;
+      deferredFeedback = result;
     }
-    if (norm(status) === norm(policy(reg).inProgressStatus) && dueRecovery(reg,state,t,now)) {
+    // A deferred send made no native call and consumed no cursor. A guard
+    // can clear after the delivery check; reevaluate recovery on a fresh
+    // snapshot, without bypassing its stricter checks or sending twice.
+    const inProgress = norm(status) === norm(policy(reg).inProgressStatus);
+    const recoveryThread = deferredFeedback && inProgress
+      ? (yield* io(() => readThread(reg,state.threadId), "Deferred feedback recovery check")).thread
+      : t;
+    if (inProgress && dueRecovery(reg,state,recoveryThread,Date.now())) {
       const result = yield* deliver(reg,state,{kind:"reminded",key:"reminder-" + tickId,patch:{lastReminderAt:now},
         message:"Idle check-in: reconcile the current work item and any outstanding work or external waits. Follow the agentic-sdlc skill; continue authorized work, retain a justified wait, or synchronize the appropriate lifecycle state. Report evidence and the next action."});
       if (feedbackError && result === "reminded") return "reminded-feedback-deferred";
       if (feedbackError) throw feedbackError;
+      if (deferredFeedback) return result === "reminded" ? "reminded-" + deferredFeedback : deferredFeedback;
       return result;
     }
     if (feedbackError) throw feedbackError;
-    return "unchanged";
+    return deferredFeedback ?? "unchanged";
   });
 }
 workflow(DISPATCHER, {
@@ -1224,10 +1262,14 @@ workflow(DISPATCHER, {
         consume(); out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
       } else if(result.value==="reminded-feedback-deferred") {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",error:"Feedback read failed; retry on next tick"});
+      } else if(result.value.startsWith("reminded-feedback-deferred:")) {
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",deferred:"feedback",
+          reason:"Feedback retained for next tick; idle recovery sent",blockingReasons:deferredReasons(result.value)});
       } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered","state-cleaned"].includes(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:result.value});
-      else if(result.value==="feedback-deferred")
-        out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"feedback",reason:"Thread not sendable; feedback retained for next tick"});
+      else if(isFeedbackDeferred(result.value))
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"feedback",
+          reason:"Thread not sendable; feedback retained for next tick",blockingReasons:deferredReasons(result.value)});
       else if(result.value.endsWith("recovery-required"))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
