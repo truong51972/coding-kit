@@ -5,7 +5,6 @@ import { tmpdir } from "node:os";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { createRequire } from "node:module";
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -240,7 +239,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
     URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
-    createRequire:()=>createRequire(import.meta.url),
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
@@ -253,7 +251,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     },
     readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseYamlConfig,parseProfile,quotaExhausted};', ctx);
+  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
@@ -1239,28 +1237,35 @@ test("initial brief preserves custom project status mapping without skill rule d
   assert.match(brief,/Ideas, Approved, Doing, Reviewing, Waiting/);
 });
 
-test("strict YAML routing profiles and reasoning mapping",()=>{
+test("JSON v2 routing profiles and reasoning mapping",async()=>{
   const s=setup();
-  const raw='version: 2\nenabled: true\nmaxWip: 3\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n    - "[opencode]ember:high"\n';
-  const p=s.api.resolveRepositoryConfig(s.api.parseYamlConfig(raw)).policy;
+  const value={$schema:"https://example.test/schema.json",version:2,enabled:true,maxWip:3,
+    routing:{profile:["[codex]gpt-6-luna:high","[opencode]ember:high"]}};
+  s.configs.set("/mock",value);
+  const rows=await s.api.registry();
+  const p=rows[0].registration.policy;
   assert.equal(p.profiles.length,2);
   assert.equal(s.api.parseProfile(p.profiles[0]).options[0].id,"reasoningEffort");
   assert.equal(s.api.parseProfile(p.profiles[1]).model,"opencode/ember");
   assert.equal(s.api.parseProfile(p.profiles[1]).options[0].id,"variant");
-  for(const bad of ['version: 2\nversion: 2\n','a: &x 1\nb: *x\n','a: !foo hi\n'])
-    assert.throws(()=>s.api.parseYamlConfig(bad));
+  assert.throws(()=>s.api.resolveRepositoryConfig({...value,version:1}));
+  assert.throws(()=>s.api.resolveRepositoryConfig({...value,$schema:42}));
+  assert.throws(()=>s.api.resolveRepositoryConfig({...value,routing:{profile:["[codex]same:high","[codex]same:medium"]}}));
 });
-test("YAML and legacy JSON are mutually exclusive",async()=>{
+test("stale YAML fails closed with an actionable reason, with or without JSON",async()=>{
   const s=setup();
-  s.yamlConfigs.set("/mock","version: 2\nenabled: true\n");
-  const result=await s.tick("conflict");
-  assert.match(result[0].error,/configuration/);
-  assert.equal(s.started.length,0);
+  s.yamlConfigs.set("/mock","version: 2");
+  for(const withJson of [true,false]) {
+    if(!withJson)s.configs.delete("/mock");
+    const result=await s.tick("stale-"+withJson);
+    assert.match(result[0].error,/configuration/);
+    assert.match(result[0].reason,/Remove t3-workflow.yaml/);
+    assert.equal(s.started.length,0);
+  }
 });
 test("quota exhausted resumes once using a native profile, then pauses instead of reminders",async()=>{
   const s=setup();
-  s.configs.delete("/mock");
-  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  s.configs.set("/mock",{version:2,enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"Provider error: free quota exhausted",updatedAt:new Date(Date.now()-3600000).toISOString()});
@@ -1292,8 +1297,7 @@ test("settle does not restart until Ready and missing native MCP capability fail
 
 test("unacknowledged model configuration is not blindly repeated",async()=>{
   const s=setup();
-  s.configs.delete("/mock");
-  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  s.configs.set("/mock",{version:2,enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"quota exhausted"});
