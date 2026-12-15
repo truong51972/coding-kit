@@ -251,7 +251,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     },
     readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted};', ctx);
+  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
@@ -259,7 +259,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
     failStateRename:()=>{failStateRename=true;},
     localRefs, remoteRefs, failBranchLookup:()=>{failBranchLookup=true;},
-    tick:(id,input={})=>run(dispatcher.body(input, {id})),
+    tick:(id,input={})=>run(api.dispatchTick(input, {id})),
     addComment:(id,author=actor.id,type="User",number=n)=> {
       const rows=issueCommentRows.get(number)??[];
       rows.push({id,user:{id:author,type},body:"untrusted text",created_at:new Date(Date.now()+1000).toISOString()});
@@ -806,14 +806,14 @@ test("scan only eligible Ready and dependency-resolved Blocked items", async () 
   s.setDeps(46, [{ id: "c", state: "CLOSED", stateReason: "NOT_PLANNED" }]);
   s.setDeps(48, [completed("a")]);
   s.setDeps(49, [completed("a")]);
-  const result = await run(s.dispatcher.body({}, { id: "tick" }));
+  const result = await run(s.api.dispatchTick({}, { id: "tick" }));
   assert.deepEqual(Array.from(result, x => x.issueNumber), [42,45,49]);
 });
 
 test("missing dependency access fails closed", async () => {
   const s = setup();
   s.failDeps();
-  const result = await run(s.dispatcher.body({}, { id: "tick" }));
+  const result = await run(s.api.dispatchTick({}, { id: "tick" }));
   assert.match(result[0].error, /Dependency lookup failed/);
   assert.equal(s.started.length, 0);
 });
@@ -854,7 +854,7 @@ test("sync native type, priority and dependency on Backlog even at zero capacity
   s.setStatus(43, "Backlog");
   s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
   for (const n of [44,45,46]) s.setStatus(n, "In Progress");
-  const result = await run(s.dispatcher.body({}, { id:"sync" }));
+  const result = await run(s.api.dispatchTick({}, { id:"sync" }));
   assert.equal(result[0].synced.length, 3);
   assert.equal(s.types.get(42).id, "task");
   assert.equal(s.priorities.get(42), "p0");
@@ -863,7 +863,7 @@ test("sync native type, priority and dependency on Backlog even at zero capacity
   assert.match(s.body(42), /Preserve this text/);
   assert.doesNotMatch(s.body(42), /Backlog Properties/);
   assert.equal(s.started.length, 0);
-  await assert.rejects(run(s.dispatcher.body({}, { id:"next" })), /No actionable/);
+  await assert.rejects(run(s.api.dispatchTick({}, { id:"next" })), /No actionable/);
   assert.equal(s.depMap.get(42).length, 1);
 });
 
@@ -874,7 +874,7 @@ test("sync Blocking and parent/sub-issue relationships before dispatch; parent n
   s.setStatus(43, "Backlog");
   s.setStatus(45, "Backlog");
   s.setBody(42, properties("- Blocking: #43", "- Parent issue: #44", "- Sub-issues: #45"));
-  await run(s.dispatcher.body({}, { id:"sync" }));
+  await run(s.api.dispatchTick({}, { id:"sync" }));
   assert.equal(s.depMap.get(43)[0].id, "issue42");
   assert.equal(s.parents.get(42), "issue44");
   assert.equal(s.parents.get(45), "issue42");
@@ -886,7 +886,7 @@ test("sync dependency before dispatch so a Ready target is not launched", async 
   s.setReady([42,43]);
   s.setStatus(43, "Backlog");
   s.setBody(43, properties("- Blocking: #42"));
-  await run(s.dispatcher.body({}, { id:"sync" }));
+  await run(s.api.dispatchTick({}, { id:"sync" }));
   assert.equal(s.depMap.get(42)[0].id, "issue43");
   assert.equal(s.started.length, 0);
 });
@@ -897,7 +897,7 @@ test("partial failure preserves pending metadata and native existing relationshi
   s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
   s.setDeps(42, [open("issue44")]);
   s.failProperty("priority");
-  const result = await run(s.dispatcher.body({}, { id:"partial" }));
+  const result = await run(s.api.dispatchTick({}, { id:"partial" }));
   assert.match(result[0].error, /Priority/);
   assert.equal(s.types.get(42).id, "task");
   assert.match(s.body(42), /Priority: P0/);
@@ -905,7 +905,7 @@ test("partial failure preserves pending metadata and native existing relationshi
   assert.deepEqual(s.depMap.get(42).map(d=>d.id), ["issue44","issue43"]);
   assert.equal(s.started.length,0);
   s.failProperty("");
-  await run(s.dispatcher.body({}, { id:"recover" }));
+  await run(s.api.dispatchTick({}, { id:"recover" }));
   assert.equal(s.priorities.get(42), "p0");
   assert.doesNotMatch(s.body(42), /Backlog Properties/);
   assert.equal(s.depMap.get(42).length,2);
@@ -920,7 +920,7 @@ test("untrusted author/editor, conflicting native metadata and cyclic relationsh
     if (mode==="editor") s.setEditor(42,"outsider");
     if (mode==="conflict") s.types.set(42,{ id:"bug",name:"Bug" });
     if (mode==="cycle") s.setDeps(43,[open("issue42")]);
-    const result=await run(s.dispatcher.body({}, { id:mode }));
+    const result=await run(s.api.dispatchTick({}, { id:mode }));
     assert.ok(result[0].error,mode);
     assert.equal(s.started.length,0);
     assert.match(s.body(42),/Backlog Properties/);
@@ -934,7 +934,7 @@ test("a concurrent body edit is not overwritten after native sync", async () => 
   s.setReady([42,43]);
   s.setBody(42,properties("- Blocked by: #43"));
   s.editDuringSync();
-  const result=await run(s.dispatcher.body({}, {id:"edited"}));
+  const result=await run(s.api.dispatchTick({}, {id:"edited"}));
   assert.match(result[0].error,/Body changed/);
   assert.match(s.body(42),/Concurrent edit/);
   assert.match(s.body(42),/Backlog Properties/);
@@ -954,13 +954,13 @@ test("failed body cleanup retries without repeating a verified native mutation",
   s.setReady([42,43]);
   s.setBody(42,properties("- Blocked by: #43"));
   s.failProperty("body");
-  const first = await run(s.dispatcher.body({}, {id:"first"}));
+  const first = await run(s.api.dispatchTick({}, {id:"first"}));
   assert.match(first[0].error,/cleanup not verified/);
   assert.equal(s.depMap.get(42).length,1);
   assert.match(s.body(42),/Backlog Properties/);
   assert.equal(s.started.length,0);
   s.failProperty("");
-  await run(s.dispatcher.body({}, {id:"retry"}));
+  await run(s.api.dispatchTick({}, {id:"retry"}));
   assert.equal(s.depMap.get(42).length,1);
   assert.doesNotMatch(s.body(42),/Backlog Properties/);
   assert.equal(s.commands.filter(c=>c.args.some(a=>a.includes("addBlockedBy(input:"))).length,1);
@@ -973,7 +973,7 @@ test("stale relationship and body reads recover and dispatch in the same tick", 
   s.setStatus(44, "Blocked");
   s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44"));
   s.setLag(2, 2);
-  const result = await run(s.dispatcher.body({}, { id: "same-tick" }));
+  const result = await run(s.api.dispatchTick({}, { id: "same-tick" }));
   assert.deepEqual(Array.from(result[0].synced), ["Priority", "Blocking"]);
   assert.equal(result[1].issueNumber, 42);
   assert.equal(s.started.length, 1);
@@ -993,14 +993,14 @@ test("partial relationship sync removes only verified targets and continues afte
   s.setStatus(44, "Blocked");
   s.setStatus(45, "Blocked");
   s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44, #45"));
-  const result = await run(s.dispatcher.body({}, { id: "partial-links" }));
+  const result = await run(s.api.dispatchTick({}, { id: "partial-links" }));
   assert.match(result[0].error, /Blocking #43: Relationship target is active/);
   assert.deepEqual(Array.from(result[0].syncedRelationships.Blocking), [44,45]);
   assert.match(s.body(42), /- Blocking: #43\s*$/);
   assert.doesNotMatch(s.body(42), /#44|#45|Priority:/);
   assert.equal(s.started.length, 0);
   s.setStatus(43, "Blocked");
-  const next = await run(s.dispatcher.body({}, { id: "resume-links" }));
+  const next = await run(s.api.dispatchTick({}, { id: "resume-links" }));
   assert.equal(next[1].issueNumber, 42);
   assert.equal(s.depMap.get(44).length, 1);
   assert.equal(s.depMap.get(45).length, 1);
@@ -1013,7 +1013,7 @@ test("unconfirmed graph write defers later graph mutations and keeps metadata pe
   s.setStatus(44, "Blocked");
   s.setBody(42, properties("- Blocking: #43, #44"));
   s.setLag(20, 0);
-  const result = await run(s.dispatcher.body({}, { id: "uncertain" }));
+  const result = await run(s.api.dispatchTick({}, { id: "uncertain" }));
   assert.match(result[0].error, /Blocking #43: Dependency not verified/);
   assert.match(result[0].error, /Blocking #44: deferred/);
   assert.equal(s.depMap.get(43).length, 1);
@@ -1025,7 +1025,7 @@ test("unconfirmed graph write defers later graph mutations and keeps metadata pe
 test("invalid metadata heading fails closed", async () => {
   const s = setup();
   s.setBody(42, "## Backlog Properties\n- Priority: P0");
-  const result = await run(s.dispatcher.body({}, { id: "invalid-heading" }));
+  const result = await run(s.api.dispatchTick({}, { id: "invalid-heading" }));
   assert.match(result[0].error, /Invalid Backlog Properties/);
   assert.equal(s.started.length, 0);
 });
@@ -1350,14 +1350,57 @@ test("dispatch plan distinguishes full WIP and already-tracked eligible work",as
   s.setStatus(43,"In Progress");s.setStatus(44,"In Review");s.setStatus(45,"In Progress");
   await assert.rejects(s.tick("full"),/No actionable/);
   const plan=s.journal.get("dispatch-plan-test/repo").value;
-  assert.equal(plan.reason,"wip-capacity-exhausted");
-  assert.equal(plan.globalSlots,0);
-  assert.equal(plan.trackedEligible,1);
-  assert.equal(plan.freshEligible,1);
+  assert.equal(typeof plan,"string");
+  assert.match(plan,/WIP capacity exhausted/);
+  assert.match(plan,/Available slots: 0\/3 global; 0\/3 repository/);
+  assert.match(plan,/Eligible: 2 \(1 tracked, 1 new\)/);
   s.setReady([42]);
   const t=s.threads.get("thread1");
   Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
   delete t.pendingBackgroundTasks;
   await s.tick("tracked");
-  assert.equal(s.journal.get("dispatch-plan-test/repo").value.reason,"eligible-items-already-tracked");
+  assert.match(s.journal.get("dispatch-plan-test/repo").value,/All eligible items already have a mapping/);
+});
+
+test("native workflow returns multiline plain text for dispatch and errors",async()=>{
+  const s=setup();
+  const started=await run(s.dispatcher.body({}, {id:"first"}));
+  assert.equal(typeof started,"string");
+  assert.match(started,/test\/repo #42 — EVENT: Dispatched a new conversation \(from Ready\)/);
+  s.setReady([42,43]);
+  const thread=s.threads.get("thread1");
+  Object.assign(thread,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"wrong"});
+  delete thread.pendingBackgroundTasks;
+  const output=await run(s.dispatcher.body({}, {id:"mixed"}));
+  assert.match(output,/test\/repo #42 — ERROR: Replacement requires recovery/);
+  assert.match(output,/Blocked by: Branch does not match mapping/);
+  assert.match(output,/\n\ntest\/repo #43 — EVENT: Dispatched a new conversation/);
+  assert.doesNotMatch(output,/"repository"|"blockingReasons"/);
+});
+test("native registration result is plain text",async()=>{
+  const s=setup();
+  const output=await run(s.dispatcher.body({addProject:"/mock"}, {id:"register"}));
+  assert.equal(typeof output,"string");
+  assert.match(output,/\/mock — EVENT: Project registered/);
+  assert.match(output,/No registry changes needed/);
+  const invalid=await run(s.dispatcher.body({addProject:"/mock",removeProject:"/mock"}, {id:"invalid"}));
+  assert.match(invalid,/ERROR: Specify exactly one/);
+});
+test("output formatter preserves partial sync, errors, blockers and help in readable lines",()=>{
+  const s=setup();
+  const output=s.api.formatDispatcherOutput([
+    {repository:"test/repo",issueNumber:42,error:"Priority: conflict",synced:["Type"],
+      syncedRelationships:{Blocking:[43,44]},details:["Priority: conflict"]},
+    {repository:"test/repo",issueNumber:43,deferred:"redispatch",blockingReasons:["activePrWatcher","pendingRequestCount"]},
+    {repository:"test/repo",issueNumber:44,deferred:"issue-unavailable",reason:"Mapping retained"},
+    {project:"/mock",error:"Invalid configuration",reason:"Remove obsolete fields",help:"Check configuration"},
+    {repository:"test/repo",issueNumber:45,skipped:"Dependencies changed"},
+    {repository:"test/repo",issueNumber:46,event:"quota-resumed"}
+  ]);
+  assert.match(output,/ERROR: Priority: conflict\n  SYNCED: Type\n  SYNCED: Blocking #43, #44/);
+  assert.match(output,/DEFERRED: Redispatch\n  Blocked by: Active PR watcher; Pending user input/);
+  assert.match(output,/DEFERRED: Issue unavailable\n  Mapping retained/);
+  assert.match(output,/ERROR: Invalid configuration\n  Remove obsolete fields\n  Check configuration/);
+  assert.match(output,/SKIPPED: Dependencies changed/);
+  assert.match(output,/EVENT: Switched routing profile and resumed/);
 });
