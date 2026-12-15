@@ -307,9 +307,9 @@ function validQuotaRecovery(r) {
     (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
 }
 function resolveRepositoryConfig(value) {
-  const c = exactKeys(value, ["$schema", "version", "enabled", "provider", "maxWip", "board", "events", "routing"]);
+  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "board", "events", "routing"]);
   if ((c.$schema !== undefined && (typeof c.$schema !== "string" || !c.$schema.trim())) ||
-      ![1,2].includes(c.version) || (c.version===1 && c.routing!==undefined) || typeof c.enabled !== "boolean" ||
+      typeof c.enabled !== "boolean" ||
       (c.provider !== undefined && c.provider !== "github"))
     throw new Error("Invalid workflow configuration");
   const board = c.board === undefined ? {} : exactKeys(c.board, ["id", "statuses", "priorityField"]);
@@ -376,7 +376,7 @@ async function repositoryConfig(project) {
   let value;
   try { value=JSON.parse(raw); } catch { throw new RepositoryConfigError("Invalid JSON syntax in t3-workflow.json"); }
   try { return resolveRepositoryConfig(value); }
-  catch { throw new RepositoryConfigError("Invalid t3-workflow.json fields or version; expected JSON v1 or v2 (routing requires v2)"); }
+  catch { throw new RepositoryConfigError("Invalid t3-workflow.json fields; use the current schema and remove obsolete fields"); }
 }
 // Trust is host-owned. Default to the authenticated native gh human, not the repository author.
 async function hostTrust() {
@@ -1440,7 +1440,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
   });
 }
 workflow(DISPATCHER, {
-  version: 4, concurrency: 1,
+  version: 5, concurrency: 1,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {
