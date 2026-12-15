@@ -567,14 +567,14 @@ test("only verified native PR monitors are exempt; mixed work and pending input 
     t.pendingBackgroundTasks=tasks;
     const r=await s.tick("blocked-"+JSON.stringify(tasks));
     assert.equal(r[0].deferred,"feedback");
-    assert.deepEqual(r[0].blockingReasons,["pendingBackgroundTasks"]);
+    assert.deepEqual(Array.from(r[0].blockingReasons),["pendingBackgroundTasks"]);
     assert.equal(s.state(42).prSeen.length,0);assert.equal(s.sent.length,0);
   }
   t.pendingBackgroundTasks=[watch];t.pullRequests[0].watching=false;
   assert.equal((await s.tick("not-watching"))[0].deferred,"feedback");
   t.pullRequests[0].watching=true;t.pendingRequestCount=1;
   const pending=await s.tick("pending-input");
-  assert.deepEqual(pending[0].blockingReasons,["pendingRequestCount"]);
+  assert.deepEqual(Array.from(pending[0].blockingReasons),["pendingRequestCount"]);
   assert.equal(s.sent.length,0);assert.equal(s.state(42).prSeen.length,0);
   t.pendingRequestCount=0;
   assert.equal((await s.tick("guard-cleared"))[0].event,"pr-feedback");
@@ -606,7 +606,7 @@ test("deferred feedback does not starve due recovery if the guard clears",async(
     s.onThreadRead(()=>{if(++reads===3)t.pendingRequestCount=0;});
     const r=await s.tick("deferred-recovery");
     assert.equal(r[0].event,"reminded");assert.equal(r[0].deferred,"feedback");
-    assert.deepEqual(r[0].blockingReasons,["pendingRequestCount"]);
+    assert.deepEqual(Array.from(r[0].blockingReasons),["pendingRequestCount"]);
     assert.equal(s.state(42).cursor,0);assert.equal(s.state(42).prSeen.length,0);
     assert.equal(s.sent.length,1);
     s.onThreadRead(()=>{});
