@@ -9,12 +9,6 @@
       "pattern": "\\S",
       "description": "Editor schema reference only; not fetched by the dispatcher."
     },
-    "version": {
-      "enum": [
-        1,
-        2
-      ]
-    },
     "enabled": {
       "type": "boolean"
     },
@@ -132,28 +126,6 @@
     }
   },
   "required": [
-    "version",
     "enabled"
-  ],
-  "allOf": [
-    {
-      "if": {
-        "properties": {
-          "version": {
-            "const": 1
-          }
-        },
-        "required": [
-          "version"
-        ]
-      },
-      "then": {
-        "not": {
-          "required": [
-            "routing"
-          ]
-        }
-      }
-    }
   ]
 }
