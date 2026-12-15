@@ -43,7 +43,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     writeFileSync(stateFile(n),JSON.stringify(value));
   };
   setRegistry({projects:[project]});
-  const closedIssues=new Set();
+  const closedIssues=new Set(), issueReadFailures=new Map();
   const localRefs = new Set(), remoteRefs = new Set();
   let failBranchLookup = false;
   let failStateRename=false;
@@ -226,7 +226,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else value = { data: { node: { closed: false, items: {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
-    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
+    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);if(issueReadFailures.has(number))throw Error(issueReadFailures.get(number));value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
     else if (args[0] === "api" && args.includes("--slurp")) {
       if(failComments || (failPrFeedback && !args.at(-1).startsWith("repos/"+repo+"/issues/"+n+"/comments?"))) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
@@ -256,7 +256,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
-    state:readState,setState,stateFile,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
+    state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
     failStateRename:()=>{failStateRename=true;},
     localRefs, remoteRefs, failBranchLookup:()=>{failBranchLookup=true;},
     tick:(id,input={})=>run(dispatcher.body(input, {id})),
@@ -287,7 +287,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,5);
+  assert.equal(s.dispatcher.opts.version,6);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1288,6 +1288,7 @@ test("settle does not restart until Ready and missing native MCP capability fail
   Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
   await assert.rejects(s.tick("settled"),/No actionable/);
   s.setStatus(42,"Ready");
+  delete t.pendingBackgroundTasks; // Native thread detail omits an empty task list.
   const out=await s.tick("ready");
   assert.equal(out[0].error,"replacement-client-required");
   assert.equal(s.status(42),"Ready");
@@ -1307,4 +1308,56 @@ test("unacknowledged model configuration is not blindly repeated",async()=>{
   const mutations=s.commands.filter(c=>c.file==="t3"&&c.args[1]==="configure"&&c.args.includes("--provider"));
   assert.equal(mutations.length,1);
   assert.equal(s.sent.length,0);
+});
+
+test("settled redispatch defers live blockers and reports invalid mapping separately",async()=>{
+  const s=setup();await s.tick("first");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
+  s.setStatus(42,"Ready");
+  for(const tasks of [null,[{taskId:"native"}]]) {
+    t.pendingBackgroundTasks=tasks;
+    const out=await s.tick("blocked");
+    assert.equal(out[0].deferred,"redispatch");
+    assert.ok(out[0].blockingReasons.includes("pendingBackgroundTasks"));
+  }
+  delete t.pendingBackgroundTasks;
+  t.branch="wrong";
+  const out=await s.tick("wrong-branch");
+  assert.equal(out[0].error,"replacement-recovery-required");
+  assert.ok(out[0].blockingReasons.includes("branchMismatch"));
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.state(42).replacement,undefined);
+  assert.equal(s.started.length,1);
+});
+test("missing issue mapping remains intact and does not prevent fresh dispatch",async()=>{
+  const s=setup();await s.tick("first");
+  s.setReady([43]);
+  s.issueReadFailures.set(42,"Could not resolve to an issue or pull request with the number of 42.");
+  const out=await s.tick("missing-issue");
+  assert.equal(out[0].deferred,"issue-unavailable");
+  assert.ok(s.state(42));
+  assert.equal(s.started.length,2);
+  assert.equal(s.started[1].number,43);
+  s.issueReadFailures.set(42,"HTTP 403 private-token");
+  const denied=await s.tick("denied");
+  assert.equal(denied[0].error,"Thread coordination failed; inspect persistent mapping");
+  assert.ok(s.state(42));
+});
+test("dispatch plan distinguishes full WIP and already-tracked eligible work",async()=>{
+  const s=setup();await s.tick("first");
+  s.setReady([42,43,44,45,46]);
+  s.setStatus(43,"In Progress");s.setStatus(44,"In Review");s.setStatus(45,"In Progress");
+  await assert.rejects(s.tick("full"),/No actionable/);
+  const plan=s.journal.get("dispatch-plan-test/repo").value;
+  assert.equal(plan.reason,"wip-capacity-exhausted");
+  assert.equal(plan.globalSlots,0);
+  assert.equal(plan.trackedEligible,1);
+  assert.equal(plan.freshEligible,1);
+  s.setReady([42]);
+  const t=s.threads.get("thread1");
+  Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
+  delete t.pendingBackgroundTasks;
+  await s.tick("tracked");
+  assert.equal(s.journal.get("dispatch-plan-test/repo").value.reason,"eligible-items-already-tracked");
 });
