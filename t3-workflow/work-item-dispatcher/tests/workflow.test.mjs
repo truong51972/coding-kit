@@ -53,7 +53,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   let failProperty = "", editDuringSync = false;
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
   let dependencyLag = 0, bodyLag = 0;
-  let failStart = false, failMutation = false, failReadBack = false, failDeps = false;
+  let failStart = false, failMutation = false, failReadBack = false, failDeps = false, failConfigure = false;
   let readHook = () => {}, threadReadHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false, failPrFeedback = false;
   const issue = number => ({
     id: "issue" + number, number, state: closedIssues.has(number)?"CLOSED":"OPEN", body: bodies.get(number) ?? "",
@@ -123,6 +123,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else if(action==="configure") {
         const t=threads.get(args[2]);
         if(args.includes("--provider")) {
+          if(failConfigure)throw Error("Native configure refused");
           t.providerInstanceId=args[args.indexOf("--provider")+1];
           t.model=args[args.indexOf("--model")+1];
           const option=args[args.indexOf("--option")+1];
@@ -277,6 +278,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     failProperty: value => { failProperty = value; }, editDuringSync: () => { editDuringSync = true; },
     setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
     failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
+    failConfigure:()=>{failConfigure=true;},
     loseStart: () => { failStart = true; } };
 
 }
@@ -1285,5 +1287,20 @@ test("settle does not restart until Ready and missing native MCP capability fail
   assert.equal(out[0].error,"replacement-client-required");
   assert.equal(s.status(42),"Ready");
   assert.equal(s.started.length,1);
+  assert.equal(s.sent.length,0);
+});
+
+test("unacknowledged model configuration is not blindly repeated",async()=>{
+  const s=setup();
+  s.configs.delete("/mock");
+  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  await s.tick("launch");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"quota exhausted"});
+  s.failConfigure();
+  await s.tick("refused");
+  await s.tick("reconcile");
+  const mutations=s.commands.filter(c=>c.file==="t3"&&c.args[1]==="configure"&&c.args.includes("--provider"));
+  assert.equal(mutations.length,1);
   assert.equal(s.sent.length,0);
 });

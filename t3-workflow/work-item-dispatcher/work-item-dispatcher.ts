@@ -304,6 +304,7 @@ const profileKey=p=>p.instanceId+"/"+p.model;
 function validQuotaRecovery(r) {
   return !!r && nonempty(r.runId) && strings(r.attempted) &&
     ["pending","sent","paused"].includes(r.phase) &&
+    (r.configureAttempted===undefined||typeof r.configureAttempted==="boolean") &&
     (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
 }
 function parseYamlConfig(raw, parser) {
@@ -937,10 +938,15 @@ function sameProfile(a,b) {
 function nativeProfileArgs(p) {
   return ["--provider",p.instanceId,"--model",p.model,...p.options.flatMap(o=>["--option",o.id+"="+o.value])];
 }
+async function activeRecoveryItem(reg,state) {
+  const item=await readItem(reg,state.itemId);
+  return managedItem(reg,item)&&item.content.number===state.issueNumber&&isWip(reg,statusOf(item));
+}
 function quotaRecover(reg,state,observed) {
   return Effect.gen(function*(){
     const n=state.issueNumber,t=observed.thread;
     if(!safeRecoveryThread(t))return "unchanged";
+    if(!(yield* io(()=>activeRecoveryItem(reg,state),"Quota recovery board check")))return "unchanged";
     const previous=state.quotaRecovery;
     if(previous?.runId===t.latestRunId && previous.phase!=="pending")return "unchanged";
     if(previous?.phase==="pending" && previous.runId!==t.latestRunId)
@@ -964,7 +970,17 @@ function quotaRecover(reg,state,observed) {
     if(!safeRecoveryThread(latest)||latest.latestRunId!==recovery.runId)return "quota-recovery-required";
     const actual=yield* io(()=>native(reg,["configure",state.threadId]),"Read native model selection");
     if(!sameProfile(actual,target)) {
-      // Never resume a different or silently downgraded model.
+      // An unacknowledged configure may have mutated native state. On replay
+      // reconcile by read-back only, never issue another blind mutation.
+      if(recovery.configureAttempted)return "quota-recovery-required";
+      recovery={...recovery,configureAttempted:true};
+      state={...state,quotaRecovery:recovery};
+      yield* io(()=>writeState(reg.repo,n,state),"Reserve native configuration");
+      if(!(yield* io(()=>activeRecoveryItem(reg,state),"Quota configure board check")))return "quota-recovery-required";
+      const check=(yield* io(()=>readThread(reg,state.threadId),"Final configure thread check")).thread;
+      if(!safeRecoveryThread(check)||check.latestRunId!==recovery.runId||
+          check.providerInstanceId!==latest.providerInstanceId||check.model!==latest.model)
+        return "quota-recovery-required";
       const result=yield* io(()=>native(reg,["configure",state.threadId,...nativeProfileArgs(target)]),"Configure fallback profile");
       if(!sameProfile(result,target))return "quota-recovery-required";
     }
@@ -1166,8 +1182,9 @@ function deliver(reg,state,event,claimItem = null) {
     let sendable, stillDue;
     try {
       // Read the board first so the last external read before send is the thread.
-      const boardEligible = event.kind !== "reminded" ||
-        (yield* io(()=>recoveryItemInProgress(reg,state),"Recovery pre-send board check"));
+      const boardEligible=event.kind==="quota-resumed"
+        ?(yield* io(()=>activeRecoveryItem(reg,state),"Quota resume board check"))
+        :event.kind!=="reminded"||(yield* io(()=>recoveryItemInProgress(reg,state),"Recovery pre-send board check"));
       const observation=yield* io(()=>readThread(reg,state.threadId),"Final delivery thread check");
       sendable=observation.thread;
       stillDue=boardEligible&&(event.kind!=="reminded"||
@@ -1309,6 +1326,8 @@ function redispatch(reg,state,item,t,tickId) {
     const first=yield* io(()=>preflight(reg,item),"Redispatch preflight");
     if(first)return first;
     const title=launchTitle(reg,state.issueNumber,"resume-"+tickId);
+    const threads=yield* io(()=>listThreads(reg),"Check replacement title");
+    if(!Array.isArray(threads)||threads.some(x=>x.title===title))return "replacement-recovery-required";
     const requestId=randomUUID();
     const reservation={...state,replacement:{title,requestId,projectId:t.projectId,worktreePath:path}};
     yield* io(()=>writeState(reg.repo,state.issueNumber,reservation),"Reserve replacement thread");
@@ -1319,6 +1338,9 @@ function redispatch(reg,state,item,t,tickId) {
       return checked??"replacement-recovery-required";
     }
     yield* io(()=>setInProgress(reg,item.itemId),"Redispatch board claim");
+    const last=(yield* io(()=>readThread(reg,state.threadId),"Final settled thread check")).thread;
+    if(!replaceable(last,state)||last.worktreePath!==t.worktreePath||last.projectId!==t.projectId||
+        !(yield* io(()=>activeRecoveryItem(reg,state),"Verify replacement board claim")))return "replacement-recovery-required";
     const message=briefFor(reg,state.issueNumber)+"\n\nResume the existing work item. The previous conversation was settled. Reconcile this existing branch, uncommitted changes, any open PR, CI and all outstanding issue/PR feedback. Do not restart completed work, create a duplicate PR or overwrite changes. Reattach the native PR watcher when appropriate.";
     const launched=yield* io(()=>launchExisting(client,{projectId:t.projectId,title,message,clientRequestId:requestId,
       workspaceStrategy:{type:"existing_worktree",worktreePath:path,branch:t.branch}}),"Launch in existing worktree");
