@@ -68,7 +68,7 @@ Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional.
 
 Settle the old conversation and move its issue to Ready. The old thread must be quiescent with no pending input, background tasks or active watcher. The branch and Git common directory must match.
 
-Redispatch uses native `t3 thread start` with the verified old HEAD commit as the base and a new `soren/issue-<number>-resume-N` branch. The source must be clean (including untracked files); commit or reconcile changes first. The old conversation and checkout remain untouched. The new conversation reconciles existing PRs and updates the verified PR head without a force-push or duplicate PR. Ignored files and local environment artifacts are not copied. A reservation prevents blind retries after uncertain launch acknowledgements. No separate MCP client or credentials are required.
+Redispatch uses the ordinary native `t3 thread start` base (`origin/<default-branch>`) and a new `soren/issue-<number>-resume-N` branch. The normal dispatch brief is unchanged; a short suffix identifies the verified previous worktree and asks the agent to inspect it first, integrate unfinished work into its current worktree, and continue. No previous conversation ID or transcript is injected. Dirty worktrees and unpushed commits are not dispatcher blockers; the agent handles the handoff under the existing SDLC instructions. The dispatcher does not migrate, commit, push or modify the previous checkout. A reservation prevents blind retries after uncertain launch acknowledgements. Existing reservations retain their original verification contract. No separate MCP client or credentials are required.
 
 ## Thread initialization and identity
 

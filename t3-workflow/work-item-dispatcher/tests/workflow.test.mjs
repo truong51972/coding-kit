@@ -297,7 +297,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,7);
+  assert.equal(s.dispatcher.opts.version,8);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1291,7 +1291,7 @@ test("quota exhausted resumes once using a native profile, then pauses instead o
   assert.equal(s.sent.length,1);
   assert.equal(s.status(42),"In Progress");
 });
-test("settled Ready starts a fresh native worktree from the exact old commit",async()=>{
+test("settled Ready uses ordinary native launch and appends only the previous worktree handoff",async()=>{
   const s=setup();await s.tick("start");
   const old=s.threads.get("thread1");
   old.settled=true;
@@ -1304,10 +1304,12 @@ test("settled Ready starts a fresh native worktree from the exact old commit",as
   assert.equal(s.started.length,2);
   assert.equal(s.sent.length,0);
   const args=s.started[1].args;
-  assert.equal(args[args.indexOf("--worktree")+1],s.sourceCommit);
+  assert.equal(args[args.indexOf("--worktree")+1],"origin/main");
   assert.equal(args[args.indexOf("--branch")+1],"soren/issue-42-resume-1");
-  assert.match(args[3],/Do not create a duplicate PR/);
-  assert.match(args[3],/non-force push to its verified head/);
+  assert.equal(args[3],s.started[0].args[3]+"\n\nPrevious worktree: "+JSON.stringify(old.worktreePath)+
+    ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.");
+  // The mock worktree path includes the thread ID; only reject a separate ID in the brief.
+  assert.ok(!args[3].replace(JSON.stringify(old.worktreePath),"").includes(old.threadId));
   assert.equal(s.state(42).threadId,"thread2");
   assert.equal(s.state(42).branch,"soren/issue-42-resume-1");
   assert.deepEqual(s.state(42).previousThreadIds,["thread1"]);
@@ -1321,18 +1323,22 @@ test("settled Ready starts a fresh native worktree from the exact old commit",as
   assert.deepEqual(s.state(42).previousThreadIds,["thread1","thread2"]);
 });
 
-test("dirty source defers redispatch without claiming or launching",async()=>{
+test("dirty source is handed off to the agent without dispatcher Git migration or transcript reads",async()=>{
   const s=setup();await s.tick("start");
   const old=s.threads.get("thread1");old.settled=true;
   s.dirtyPaths.add(old.worktreePath);s.setStatus(42,"Ready");
+  old.messages.push({role:"user",text:"old idle reminder must not appear in resume prompt"});
+  const offset=s.commands.length;
   const out=await s.tick("dirty");
-  assert.equal(out[0].deferred,"redispatch");
-  assert.ok(out[0].blockingReasons.includes("uncommittedChanges"));
-  assert.equal(s.status(42),"Ready");
+  assert.equal(out[0].event,"redispatched");
+  assert.equal(s.status(42),"In Progress");
+  assert.equal(s.started.length,2);
   assert.equal(s.state(42).replacement,undefined);
-  assert.equal(s.started.length,1);
-  s.dirtyPaths.clear();
-  assert.equal((await s.tick("clean"))[0].event,"redispatched");
+  assert.ok(s.dirtyPaths.has(old.worktreePath));
+  assert.ok(!s.started[1].args[3].includes("old idle reminder"));
+  assert.ok(s.started[1].args[3].includes(old.worktreePath));
+  const git=s.commands.slice(offset).filter(c=>c.file==="git");
+  assert.ok(!git.some(c=>["status","merge","merge-base","cherry-pick","push","stash","commit","checkout"].includes(c.args[0])));
 });
 test("replacement branch collision fails closed before board claim",async()=>{
   const s=setup();await s.tick("start");
@@ -1351,6 +1357,7 @@ test("lost native replacement acknowledgement recovers exact thread without dupl
   const out=await s.tick("lost");
   assert.match(out[0].error,/Thread coordination failed/);
   assert.equal(s.state(42).replacement.branch,"soren/issue-42-resume-1");
+  assert.equal(s.state(42).replacement.baseCommit,undefined);
   assert.equal(s.state(42).threadId,"thread1");
   assert.equal(s.started.length,2);
   assert.equal((await s.tick("recover"))[0].event,"redispatched");
