@@ -5,7 +5,10 @@
   "additionalProperties": false,
   "properties": {
     "version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     },
     "enabled": {
       "type": "boolean"
@@ -104,10 +107,47 @@
           "idleReminderMinutes"
         ]
       }
+    },
+    "routing": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profile": {
+          "type": "array",
+          "maxItems": 16,
+          "uniqueItems": true,
+          "items": {
+            "type": "string",
+            "maxLength": 256,
+            "pattern": "^\\[[a-zA-Z0-9_.-]+\\][a-zA-Z0-9_./-]+(?::[a-zA-Z0-9_-]+)?$"
+          }
+        }
+      }
     }
   },
   "required": [
     "version",
     "enabled"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "version": {
+            "const": 1
+          }
+        },
+        "required": [
+          "version"
+        ]
+      },
+      "then": {
+        "not": {
+          "required": [
+            "routing"
+          ]
+        }
+      }
+    }
   ]
 }

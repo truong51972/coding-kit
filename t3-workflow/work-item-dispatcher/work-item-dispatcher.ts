@@ -4,6 +4,7 @@ import { realpath, lstat, readFile, writeFile, rename, unlink, mkdir, readdir } 
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
+import { createRequire } from "node:module";
 import { setTimeout as delay } from "node:timers/promises";
 
 const { workflow, step, every, title, skip } = T3;
@@ -19,7 +20,7 @@ const DEFAULT_POLICY = {
   maxWip: 3, backlogStatus: "Backlog", readyStatus: "Ready",
   inProgressStatus: "In Progress", reviewStatus: "In Review", blockedStatus: "Blocked",
   priorityField: "Priority", routeIssueFeedback: true, routeHumanPrFeedback: true,
-  reminderMs: 10 * 60 * 1000,
+  reminderMs: 10 * 60 * 1000, profiles: [],
 };
 const policy = reg => reg.policy ?? DEFAULT_POLICY;
 const DISPATCHER = "work-item-dispatcher";
@@ -67,9 +68,16 @@ function validateState(n,s) {
       (s.branch !== undefined && s.branch !== issueBranch(n)) ||
       (s.phase==="linked" ? !validThreadId(s.threadId) : s.threadId!==undefined || s.pendingDelivery!==undefined))
     throw new Error("Invalid work-item state");
+  if (s.quotaRecovery !== undefined && !validQuotaRecovery(s.quotaRecovery))
+    throw new Error("Invalid quota recovery state");
+  if (s.replacement !== undefined && (!s.replacement || s.phase !== "linked" || s.pendingDelivery ||
+      ![s.replacement.title,s.replacement.worktreePath,s.replacement.projectId,s.replacement.requestId].every(nonempty)))
+    throw new Error("Invalid replacement reservation");
+  if (s.previousThreadIds !== undefined && (!Array.isArray(s.previousThreadIds) ||
+      !s.previousThreadIds.every(validThreadId))) throw new Error("Invalid thread history");
   if (s.pendingDelivery!==undefined) {
     const p=s.pendingDelivery, patch=p?.patch;
-    const validators={cursor:nonnegative,lastReminderAt:nonnegative,fingerprint:nonempty,prSeen:strings};
+    const validators={cursor:nonnegative,lastReminderAt:nonnegative,fingerprint:nonempty,prSeen:strings,quotaRecovery:validQuotaRecovery};
     if (!p || !nonempty(p.key) || !patch || typeof patch!=="object" || Array.isArray(patch) ||
         !Object.keys(patch).length ||
         Object.entries(patch).some(([k,v])=>!Object.hasOwn(validators,k)||!validators[k](v)))
@@ -282,9 +290,37 @@ function exactKeys(value, keys) {
       Object.keys(value).some(k => !keys.includes(k))) throw new Error("Invalid workflow configuration");
   return value;
 }
+// The profile denotes a native instance, model slug and optional reasoning variant.
+function parseProfile(value) {
+  const m=typeof value==="string" && /^\[([a-zA-Z0-9_.-]+)\]([a-zA-Z0-9_./-]+)(?::([a-zA-Z0-9_-]+))?$/.exec(value);
+  if (!m || value.length>256) throw new Error("Invalid routing profile");
+  const [,instanceId,rawModel,reasoning]=m;
+  const optionId=instanceId==="codex"?"reasoningEffort":instanceId==="opencode"?"variant":null;
+  if (reasoning && !optionId) throw new Error("Unsupported reasoning mapping");
+  const model=instanceId==="opencode"&&!rawModel.includes("/")?"opencode/"+rawModel:rawModel;
+  return {instanceId,model,options:reasoning?[{id:optionId,value:reasoning}]:[]};
+}
+const profileKey=p=>p.instanceId+"/"+p.model;
+function validQuotaRecovery(r) {
+  return !!r && nonempty(r.runId) && strings(r.attempted) &&
+    ["pending","sent","paused"].includes(r.phase) &&
+    (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
+}
+function parseYamlConfig(raw, parser) {
+  // Use the maintained YAML 1.2 parser, not a hand-written subset.
+  const yaml=parser??createRequire(import.meta.url)("yaml");
+  const d=yaml.parseDocument(raw,{version:"1.2",schema:"core",uniqueKeys:true,strict:true});
+  if(d.errors.length||d.warnings.length) throw new Error("Invalid workflow YAML");
+  yaml.visit(d,{
+    Alias(){throw new Error("YAML aliases are not supported");},
+    Node(_key,node){if(node.anchor||node.tag)throw new Error("YAML anchors or tags are not supported");},
+    Pair(_key,pair){if(pair.key?.value==="<<")throw new Error("YAML merge keys are not supported");},
+  });
+  return d.toJS({maxAliasCount:0});
+}
 function resolveRepositoryConfig(value) {
-  const c = exactKeys(value, ["version", "enabled", "provider", "maxWip", "board", "events"]);
-  if (c.version !== 1 || typeof c.enabled !== "boolean" ||
+  const c = exactKeys(value, ["version", "enabled", "provider", "maxWip", "board", "events", "routing"]);
+  if (![1,2].includes(c.version) || (c.version===1 && c.routing!==undefined) || typeof c.enabled !== "boolean" ||
       (c.provider !== undefined && c.provider !== "github"))
     throw new Error("Invalid workflow configuration");
   const board = c.board === undefined ? {} : exactKeys(c.board, ["id", "statuses", "priorityField"]);
@@ -310,7 +346,13 @@ function resolveRepositoryConfig(value) {
   };
   if (events.idleReminderMinutes !== undefined && events.idleReminderHours !== undefined)
     throw new Error("Invalid workflow configuration");
+  const routing=c.routing===undefined?{}:exactKeys(c.routing,["profile"]);
+  const profiles=routing.profile===undefined?[]:routing.profile;
+  if (!Array.isArray(profiles)||profiles.length>16) throw new Error("Invalid routing profiles");
+  const profileKeys=profiles.map(v=>profileKey(parseProfile(v)));
+  if(new Set(profileKeys).size!==profileKeys.length) throw new Error("Duplicate routing model");
   const p = {
+    profiles,
     maxWip: bounded(c.maxWip, DEFAULT_POLICY.maxWip, 1, 1000),
     backlogStatus: label(statuses.backlog, DEFAULT_POLICY.backlogStatus),
     readyStatus: label(statuses.ready, DEFAULT_POLICY.readyStatus),
@@ -329,15 +371,20 @@ function resolveRepositoryConfig(value) {
   return { enabled: c.enabled, boardId: label(board.id, undefined), policy: p };
 }
 async function repositoryConfig(project) {
-  const path = project + "/t3-workflow.json";
-  try {
-    const stat = await lstat(path);
-    if (!stat.isFile() || stat.size > 65536) throw new Error("Invalid workflow configuration file");
-    return resolveRepositoryConfig(JSON.parse(await readFile(path, "utf8")));
-  } catch (error) {
-    if (error?.code === "ENOENT") return null;
-    throw error;
+  const found=[];
+  for(const name of ["t3-workflow.json","t3-workflow.yaml"]) {
+    const path=project+"/"+name;
+    let stat;
+    try {stat=await lstat(path);}catch(e){if(e?.code==="ENOENT")continue;throw e;}
+    if(!stat.isFile()||stat.size>65536)throw new Error("Invalid workflow configuration file");
+    found.push({name,path});
   }
+  if(found.length>1)throw new Error("Conflicting workflow configuration files");
+  if(!found.length)return null;
+  const {name,path}=found[0],raw=await readFile(path,"utf8");
+  const value=name.endsWith(".yaml")?parseYamlConfig(raw):JSON.parse(raw);
+  if(value?.version!==(name.endsWith(".yaml")?2:1))throw new Error("Invalid workflow configuration version");
+  return resolveRepositoryConfig(value);
 }
 // Trust is host-owned. Default to the authenticated native gh human, not the repository author.
 async function hostTrust() {
@@ -812,7 +859,7 @@ const listThreads = reg => native(reg, ["list", "--project", reg.project]);
 // Native CLI starts idle threads and queues active ones. It can answer a
 // question that appears after our guard; detect that acknowledgement and fail closed.
 const eventTypes = {resumed:"work-item-resume",comments:"issue-comment",
-  "pr-feedback":"pr-review-comment",reminded:"idle-check-in"};
+  "pr-feedback":"pr-review-comment",reminded:"idle-check-in","quota-resumed":"quota-resume"};
 const xmlEscape = value => String(value).replace(/&/g,"&amp;").replace(/</g,"&lt;")
   .replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&apos;");
 const eventMarker = key => '<workflow-message source="work-item-dispatcher" event-id="' + xmlEscape(key) + '" ';
@@ -875,6 +922,59 @@ function canRemind(t) {
 const feedbackDeferred = t => "feedback-deferred:" + sendBlockingReasons(t, true).join(",");
 const isFeedbackDeferred = result => result === "feedback-deferred" || result.startsWith("feedback-deferred:");
 const deferredReasons = result => result.split(":")[1]?.split(",").filter(Boolean) ?? [];
+// Only explicit quota exhaustion, not generic rate limits, network or agent failures.
+function quotaExhausted(error) {
+  return typeof error==="string" && /(?:insufficient[_ -]quota|quota[_ -]exhausted|(?:quota|usage limit|free (?:usage|quota|limit|credits|requests|tokens)).{0,80}(?:exhausted|reached|exceeded|used up|depleted)|(?:exhausted|exceeded|reached|out of).{0,60}(?:quota|free (?:usage|credits|requests|tokens))|no (?:free )?(?:credits|quota) (?:remaining|left))/i.test(error);
+}
+function safeRecoveryThread(t) {
+  return canSend(t)&&t.status==="failed"&&t.activeRunId===null&&
+    !hasBlockingBackgroundTasks(t)&&validThreadId(t.latestRunId);
+}
+function sameProfile(a,b) {
+  return a?.instanceId===b.instanceId&&a?.model===b.model&&
+    (a.options??[]).length===b.options.length&&b.options.every(o=>a.options?.some(x=>x.id===o.id&&x.value===o.value));
+}
+function nativeProfileArgs(p) {
+  return ["--provider",p.instanceId,"--model",p.model,...p.options.flatMap(o=>["--option",o.id+"="+o.value])];
+}
+function quotaRecover(reg,state,observed) {
+  return Effect.gen(function*(){
+    const n=state.issueNumber,t=observed.thread;
+    if(!safeRecoveryThread(t))return "unchanged";
+    const previous=state.quotaRecovery;
+    if(previous?.runId===t.latestRunId && previous.phase!=="pending")return "unchanged";
+    if(previous?.phase==="pending" && previous.runId!==t.latestRunId)
+      return "quota-recovery-required";
+    let recovery=previous?.phase==="pending"?previous:null;
+    if(!recovery) {
+      if(!quotaExhausted(observed.error))return "unchanged";
+      const current={instanceId:t.providerInstanceId,model:t.model};
+      if(!nonempty(current.instanceId)||!nonempty(current.model))return "quota-recovery-required";
+      const attempted=[...new Set([...(previous?.attempted??[]),profileKey(current)])];
+      const profile=(policy(reg).profiles??[]).find(raw=>!attempted.includes(profileKey(parseProfile(raw))));
+      recovery={runId:t.latestRunId,attempted,phase:profile?"pending":"paused",...(profile?{profile}:{})};
+      // Reserve before configuring. A stale/replayed tick cannot spend the chain twice.
+      yield* io(()=>writeState(reg.repo,n,{...state,quotaRecovery:recovery}),"Reserve quota recovery");
+      state={...state,quotaRecovery:recovery};
+      if(!profile)return "quota-paused";
+    }
+    if(!(policy(reg).profiles??[]).includes(recovery.profile))return "quota-recovery-required";
+    const target=parseProfile(recovery.profile);
+    const latest=(yield* io(()=>readThread(reg,state.threadId),"Check failed thread before configure")).thread;
+    if(!safeRecoveryThread(latest)||latest.latestRunId!==recovery.runId)return "quota-recovery-required";
+    const actual=yield* io(()=>native(reg,["configure",state.threadId]),"Read native model selection");
+    if(!sameProfile(actual,target)) {
+      // Never resume a different or silently downgraded model.
+      const result=yield* io(()=>native(reg,["configure",state.threadId,...nativeProfileArgs(target)]),"Configure fallback profile");
+      if(!sameProfile(result,target))return "quota-recovery-required";
+    }
+    const key="quota-"+recovery.runId;
+    return yield* deliver(reg,state,{kind:"quota-resumed",key,
+      patch:{lastReminderAt:Date.now(),quotaRecovery:{runId:recovery.runId,
+        attempted:[...new Set([...recovery.attempted,profileKey(target)])],phase:"sent"}},
+      message:"Provider quota was exhausted. Resume the existing work item from its current branch/worktree, changes and PR. Reconcile outstanding feedback and continue; do not restart completed work. Follow repository instructions and agentic-sdlc."});
+  });
+}
 function dueRecovery(reg,state,t,now) {
   const updated = Date.parse(t.updatedAt);
   return canRemind(t) && policy(reg).reminderMs > 0 && Number.isFinite(updated) &&
@@ -1042,6 +1142,7 @@ function deliver(reg,state,event,claimItem = null) {
     const latest = (yield* io(() => readThread(reg,state.threadId), "Delivery thread check")).thread;
     if (!canSend(latest,feedback)) return deferred(latest);
     if (event.kind === "reminded" && !(yield* io(()=>recoveryStillDue(reg,state,latest),"Recovery preflight"))) return "unchanged";
+    if(event.kind==="quota-resumed"&&(!safeRecoveryThread(latest)||latest.latestRunId!==state.quotaRecovery?.runId))return "quota-recovery-required";
     if (claimItem) {
       const initial = yield* io(() => preflight(reg,claimItem), "Resume preflight");
       if (initial) return initial;
@@ -1067,8 +1168,15 @@ function deliver(reg,state,event,claimItem = null) {
       // Read the board first so the last external read before send is the thread.
       const boardEligible = event.kind !== "reminded" ||
         (yield* io(()=>recoveryItemInProgress(reg,state),"Recovery pre-send board check"));
-      sendable = (yield* io(() => readThread(reg,state.threadId), "Final delivery thread check")).thread;
-      stillDue = boardEligible && (event.kind !== "reminded" || dueRecovery(reg,state,sendable,Date.now()));
+      const observation=yield* io(()=>readThread(reg,state.threadId),"Final delivery thread check");
+      sendable=observation.thread;
+      stillDue=boardEligible&&(event.kind!=="reminded"||
+        (!quotaExhausted(observation.error)&&!state.quotaRecovery&&dueRecovery(reg,state,sendable,Date.now())));
+      if(event.kind==="quota-resumed") {
+        const target=parseProfile(state.quotaRecovery.profile);
+        stillDue=stillDue&&safeRecoveryThread(sendable)&&sendable.latestRunId===state.quotaRecovery.runId&&
+          sendable.providerInstanceId===target.instanceId&&sendable.model===target.model;
+      }
     } catch (error) {
       // No native send has been attempted. A claimed resume is different:
       // its board mutation already happened, so preserve its recovery marker.
@@ -1124,6 +1232,100 @@ function cleanupClosed(reg,state) {
     return "state-cleaned";
   });
 }
+async function replacementClient() {
+  const path=join(dataDir,"mcp-client.json");
+  let st;
+  try{st=await lstat(path)}catch(e){if(e?.code==="ENOENT")return null;throw e;}
+  if(!st.isFile()||st.size>16384||(st.mode&0o077)!==0)throw new Error("Invalid host MCP client");
+  const c=exactKeys(JSON.parse(await readFile(path,"utf8")),["url","token"]);
+  const u=new URL(c.url);
+  if(!["http:","https:"].includes(u.protocol)||!["localhost","127.0.0.1","[::1]"].includes(u.hostname)||
+     u.pathname!=="/mcp"||u.search||u.hash||u.username||u.password||!nonempty(c.token))
+    throw new Error("Invalid host MCP client");
+  return {url:u.href,token:c.token};
+}
+async function launchExisting(client,args) {
+  // This is the native sessionless MCP operation; never print response bodies or credentials.
+  const id=randomUUID();
+  const response=await fetch(client.url,{method:"POST",redirect:"error",
+    headers:{"content-type":"application/json",accept:"application/json, text/event-stream",
+      authorization:"Bearer "+client.token,"MCP-Protocol-Version":"2025-03-26"},
+    body:JSON.stringify({jsonrpc:"2.0",id,method:"tools/call",params:{name:"t3_thread_launch",arguments:args}}),
+    signal:AbortSignal.timeout(60000)});
+  if(!response.ok)throw new Error("Native existing-worktree launch failed");
+  const body=await response.text();
+  const messages=response.headers.get("content-type")?.includes("text/event-stream")
+    ?body.split(/\r?\n/).filter(l=>l.startsWith("data:")).map(l=>JSON.parse(l.slice(5).trim())):[JSON.parse(body)];
+  const reply=messages.find(m=>m.id===id);
+  if(!reply||reply.error||reply.result?.isError||!validThreadId(reply.result?.structuredContent?.threadId))
+    throw new Error("Native existing-worktree acknowledgement missing");
+  return reply.result.structuredContent;
+}
+function replaceable(t,state) {
+  return t.settled===true&&!t.archived&&!t.snoozed&&!t.blockedOnThreadWait&&
+    t.activeRunId===null&&t.pendingRequestCount===0&&Array.isArray(t.pendingBackgroundTasks)&&
+    t.pendingBackgroundTasks.length===0&&
+    !(t.pullRequests??[]).some(p=>p.watching)&&!t.linkedPullRequest?.watching&&
+    nonempty(t.projectId)&&isAbsolute(t.worktreePath??"")&&nonempty(t.branch)&&
+    t.branch===(state.branch??issueBranch(state.issueNumber));
+}
+async function verifyExistingWorkspace(reg,t) {
+  const path=await realpath(t.worktreePath);
+  if(path===reg.project||await realpath(await cmd("git",["rev-parse","--show-toplevel"],path))!==path)
+    throw new Error("Existing worktree is not verified");
+  const common=await cmd("git",["rev-parse","--path-format=absolute","--git-common-dir"],path);
+  const rootCommon=await cmd("git",["rev-parse","--path-format=absolute","--git-common-dir"],reg.project);
+  const branch=await cmd("git",["symbolic-ref","--short","HEAD"],path);
+  if(common!==rootCommon||branch!==t.branch)throw new Error("Existing worktree is not verified");
+  return path;
+}
+function adoptReplacement(reg,state,thread) {
+  return Effect.gen(function*(){
+    const r=state.replacement;
+    if(!validThreadId(thread.threadId)||thread.threadId===state.threadId||thread.parentThreadId||
+        thread.title!==r.title||thread.projectId!==r.projectId||thread.worktreePath!==r.worktreePath||
+        thread.branch!==(state.branch??issueBranch(state.issueNumber)))return "replacement-recovery-required";
+    const {replacement,quotaRecovery,...prior}=state;
+    yield* io(()=>writeState(reg.repo,state.issueNumber,{...prior,title:r.title,threadId:thread.threadId,
+      previousThreadIds:[...(state.previousThreadIds??[]),state.threadId],lastReminderAt:Date.now()}),"Adopt replacement thread");
+    return "redispatched";
+  });
+}
+function recoverReplacement(reg,state) {
+  return Effect.gen(function*(){
+    const list=yield* io(()=>listThreads(reg),"Reconcile replacement launch");
+    const matches=list.filter(t=>t.title===state.replacement.title&&!t.parentThreadId);
+    if(matches.length!==1)return "replacement-recovery-required";
+    const observation=yield* io(()=>readThread(reg,matches[0].threadId),"Verify replacement workspace");
+    return yield* adoptReplacement(reg,state,observation.thread);
+  });
+}
+function redispatch(reg,state,item,t,tickId) {
+  return Effect.gen(function*(){
+    if(!replaceable(t,state))return "replacement-recovery-required";
+    const client=yield* io(replacementClient,"Read host MCP client");
+    if(!client)return "replacement-client-required";
+    const path=yield* io(()=>verifyExistingWorkspace(reg,t),"Verify existing worktree");
+    const first=yield* io(()=>preflight(reg,item),"Redispatch preflight");
+    if(first)return first;
+    const title=launchTitle(reg,state.issueNumber,"resume-"+tickId);
+    const requestId=randomUUID();
+    const reservation={...state,replacement:{title,requestId,projectId:t.projectId,worktreePath:path}};
+    yield* io(()=>writeState(reg.repo,state.issueNumber,reservation),"Reserve replacement thread");
+    const checked=yield* io(()=>preflight(reg,item),"Redispatch pre-claim");
+    const old=(yield* io(()=>readThread(reg,state.threadId),"Verify settled thread")).thread;
+    if(checked||!replaceable(old,state)||old.worktreePath!==t.worktreePath||old.projectId!==t.projectId) {
+      yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Release unsent replacement");
+      return checked??"replacement-recovery-required";
+    }
+    yield* io(()=>setInProgress(reg,item.itemId),"Redispatch board claim");
+    const message=briefFor(reg,state.issueNumber)+"\n\nResume the existing work item. The previous conversation was settled. Reconcile this existing branch, uncommitted changes, any open PR, CI and all outstanding issue/PR feedback. Do not restart completed work, create a duplicate PR or overwrite changes. Reattach the native PR watcher when appropriate.";
+    const launched=yield* io(()=>launchExisting(client,{projectId:t.projectId,title,message,clientRequestId:requestId,
+      workspaceStrategy:{type:"existing_worktree",worktreePath:path,branch:t.branch}}),"Launch in existing worktree");
+    const next=(yield* io(()=>readThread(reg,launched.threadId),"Verify new thread workspace")).thread;
+    return yield* adoptReplacement(reg,reservation,next);
+  });
+}
 function reconcile(reg,state,item,eligible,allowResume,tickId) {
   return Effect.gen(function* () {
     // A durable step may replay with an old board snapshot and old mapping.
@@ -1134,6 +1336,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (state.phase === "launch-pending") return yield* recoverLaunch(reg,state);
     if (state.phase !== "linked" || !validThreadId(state.threadId)) return "mapping-recovery-required";
     if (state.pendingDelivery) return yield* recoverDelivery(reg,state);
+    if (state.replacement) return yield* recoverReplacement(reg,state);
     if (!item || item.id !== state.itemId || item.isArchived || item.content?.state==="CLOSED")
       return yield* cleanupClosed(reg,state);
     item = yield* io(() => readItem(reg,state.itemId), "Read tracked board item");
@@ -1141,7 +1344,25 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (!managedItem(reg,item) || item.content.number !== state.issueNumber) return "inactive";
     const status = statusOf(item);
     if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";
-    const t = (yield* io(() => readThread(reg,state.threadId), "Read tracked thread")).thread;
+    const observation=yield* io(()=>readThread(reg,state.threadId),"Read tracked thread");
+    const t=observation.thread;
+    if(t.settled) {
+      if(eligible&&allowResume&&norm(status)===norm(policy(reg).readyStatus))
+        return yield* redispatch(reg,state,eligible,t,tickId);
+      return "unchanged";
+    }
+    const active=isWip(reg,status);
+    if(active&&(quotaExhausted(observation.error)||state.quotaRecovery?.phase==="pending"||
+        (state.quotaRecovery&&t.latestRunId===state.quotaRecovery.runId))) {
+      if(t.archived||t.snoozed)return "unchanged";
+      return yield* quotaRecover(reg,state,observation);
+    }
+    // A completed non-quota turn ends the previous bounded fallback chain.
+    if(state.quotaRecovery&&["completed","idle"].includes(t.status)&&!quotaExhausted(observation.error)) {
+      const {quotaRecovery,...rest}=state;
+      state=rest;
+      yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Clear completed quota recovery");
+    }
     // Discover feedback even when delivery is blocked. GitHub retains
     // undelivered remarks; advance their cursors only after acknowledgement.
     const now = yield* io(async () => Date.now());
@@ -1232,7 +1453,7 @@ workflow(DISPATCHER, {
     // Count existing board WIP even if manually created. Uncertain launches
     // consume capacity unless already counted as an active board item.
     const used=items.filter(i=>managedItem(reg,i)&&isWip(reg,statusOf(i))).length +
-      tracked.filter(s=>s.phase==="launch-pending" &&
+      tracked.filter(s=>(s.phase==="launch-pending"||s.replacement) &&
         !items.some(i=>managedItem(reg,i)&&i.id===s.itemId&&isWip(reg,statusOf(i)))).length;
     capacity-=used;
     boards.push({reg,items,tracked,syncOk,remaining:policy(reg).maxWip-used,
@@ -1258,19 +1479,20 @@ workflow(DISPATCHER, {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"Thread coordination failed; inspect persistent mapping"});
       } else if(isPreflightSkip(result.value)) {
         consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
-      } else if(result.value==="resumed") {
-        consume(); out.push({repository:reg.repo,issueNumber:s.issueNumber,from:ready.status,event:"resumed"});
+      } else if(result.value==="resumed"||result.value==="redispatched") {
+        if(ready)consume();
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,...(ready?{from:ready.status}:{}),event:result.value});
       } else if(result.value==="reminded-feedback-deferred") {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",error:"Feedback read failed; retry on next tick"});
       } else if(result.value.startsWith("reminded-feedback-deferred:")) {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",deferred:"feedback",
           reason:"Feedback retained for next tick; idle recovery sent",blockingReasons:deferredReasons(result.value)});
-      } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered","state-cleaned"].includes(result.value))
+      } else if(["comments","pr-feedback","reminded","recovered","delivery-recovered","state-cleaned","quota-resumed","quota-paused"].includes(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:result.value});
       else if(isFeedbackDeferred(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"feedback",
           reason:"Thread not sendable; feedback retained for next tick",blockingReasons:deferredReasons(result.value)});
-      else if(result.value.endsWith("recovery-required"))
+      else if(result.value.endsWith("recovery-required")||result.value==="replacement-client-required")
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
     const existing=new Set(tracked.map(s=>s.issueNumber));

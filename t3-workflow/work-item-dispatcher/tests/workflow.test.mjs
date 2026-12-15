@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
+import { createRequire } from "node:module";
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { randomUUID } from "node:crypto";
@@ -47,7 +48,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const localRefs = new Set(), remoteRefs = new Set();
   let failBranchLookup = false;
   let failStateRename=false;
-  const configs = new Map([[project, {version:1,enabled:true}]]);
+  const configs = new Map([[project, {version:1,enabled:true}]]), yamlConfigs=new Map();
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
   let failProperty = "", editDuringSync = false;
   const delays = [], staleDeps = new Map(), staleBodies = new Map();
@@ -71,7 +72,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const mockEnv = {};
   const nativeThread = (id,title) => ({threadId:id,title,status:"idle",parentThreadId:null,
     pendingRequestCount:0,activeRunId:null,archived:false,settled:false,snoozed:false,
-    pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[]});
+    pendingBackgroundTasks:[],pullRequests:[],openPullRequestCount:0,updatedAt:new Date().toISOString(),messages:[],providerInstanceId:"codex",model:"old",options:[]});
   const Schema = new Proxy({ Struct: fields => fields, Literal: (...values) => values }, {
     get: (target, key) => target[key] ?? (() => ({})),
   });
@@ -118,7 +119,16 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         threadReadHook(args[2]);
         const thread=threads.get(args[2]);
         if(!thread) throw Error("Missing thread");
-        value={thread,messages:args.includes("50")?thread.messages:[],error:null};
+        value={thread,messages:args.includes("50")?thread.messages:[],error:thread.error??null};
+      } else if(action==="configure") {
+        const t=threads.get(args[2]);
+        if(args.includes("--provider")) {
+          t.providerInstanceId=args[args.indexOf("--provider")+1];
+          t.model=args[args.indexOf("--model")+1];
+          const option=args[args.indexOf("--option")+1];
+          t.options=args.includes("--option")?[{id:option.split("=")[0],value:option.split("=")[1]}]:[];
+        }
+        value={instanceId:t.providerInstanceId,model:t.model,options:t.options};
       } else if(action==="send") {
         const [,,threadId,message] = args;
         const thread=threads.get(threadId);
@@ -229,20 +239,22 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
     URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
+    createRequire:()=>createRequire(import.meta.url),
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
     },
     lstat: async p=>{
       if(p.startsWith(root+"/")) return lstat(p);
-      if(!configs.has(p.replace(/\/t3-workflow\.json$/,""))) throw Object.assign(Error("missing"),{code:"ENOENT"});
+      const map=p.endsWith(".yaml")?yamlConfigs:configs;
+      if(!map.has(p.replace(/\/t3-workflow\.(?:json|yaml)$/,""))) throw Object.assign(Error("missing"),{code:"ENOENT"});
       return {isFile:()=>true,size:100};
     },
-    readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
+    readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replace("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind};', ctx);
+  vm.runInContext(source.replace("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseYamlConfig,parseProfile,quotaExhausted};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
+  return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
@@ -1223,4 +1235,55 @@ test("initial brief preserves custom project status mapping without skill rule d
   const brief=s.api.briefFor({...s.reg,policy:config.policy},42);
   assert.match(brief,/verified its Doing status/);
   assert.match(brief,/Ideas, Approved, Doing, Reviewing, Waiting/);
+});
+
+test("strict YAML routing profiles and reasoning mapping",()=>{
+  const s=setup();
+  const raw='version: 2\nenabled: true\nmaxWip: 3\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n    - "[opencode]ember:high"\n';
+  const p=s.api.resolveRepositoryConfig(s.api.parseYamlConfig(raw)).policy;
+  assert.equal(p.profiles.length,2);
+  assert.equal(s.api.parseProfile(p.profiles[0]).options[0].id,"reasoningEffort");
+  assert.equal(s.api.parseProfile(p.profiles[1]).model,"opencode/ember");
+  assert.equal(s.api.parseProfile(p.profiles[1]).options[0].id,"variant");
+  for(const bad of ['version: 2\nversion: 2\n','a: &x 1\nb: *x\n','a: !foo hi\n'])
+    assert.throws(()=>s.api.parseYamlConfig(bad));
+});
+test("YAML and legacy JSON are mutually exclusive",async()=>{
+  const s=setup();
+  s.yamlConfigs.set("/mock","version: 2\nenabled: true\n");
+  const result=await s.tick("conflict");
+  assert.match(result[0].error,/configuration/);
+  assert.equal(s.started.length,0);
+});
+test("quota exhausted resumes once using a native profile, then pauses instead of reminders",async()=>{
+  const s=setup();
+  s.configs.delete("/mock");
+  s.yamlConfigs.set("/mock",'version: 2\nenabled: true\nrouting:\n  profile:\n    - "[codex]gpt-6-luna:high"\n');
+  await s.tick("launch");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"Provider error: free quota exhausted",updatedAt:new Date(Date.now()-3600000).toISOString()});
+  const first=await s.tick("fallback");
+  assert.equal(first[0].event,"quota-resumed");
+  assert.equal(t.model,"gpt-6-luna");
+  assert.equal(s.sent.length,1);
+  await assert.rejects(s.tick("same-run"),/No actionable/);
+  Object.assign(t,{latestRunId:"run-2",status:"failed",error:"quota exhausted"});
+  const second=await s.tick("exhausted");
+  assert.equal(second[0].event,"quota-paused");
+  await assert.rejects(s.tick("no-spam"),/No actionable/);
+  assert.equal(s.sent.length,1);
+  assert.equal(s.status(42),"In Progress");
+});
+test("settle does not restart until Ready and missing native MCP capability fails closed",async()=>{
+  const s=setup();
+  await s.tick("start");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{settled:true,projectId:"project",worktreePath:"/worktree",branch:"soren/issue-42"});
+  await assert.rejects(s.tick("settled"),/No actionable/);
+  s.setStatus(42,"Ready");
+  const out=await s.tick("ready");
+  assert.equal(out[0].error,"replacement-client-required");
+  assert.equal(s.status(42),"Ready");
+  assert.equal(s.started.length,1);
+  assert.equal(s.sent.length,0);
 });

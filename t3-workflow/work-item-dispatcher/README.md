@@ -26,7 +26,7 @@ flowchart TD
 ```
 
 One short-lived dispatcher, no worker agent workflow, no structured result schema,
-no fixed agent model/effort or runtime mode, no agent timeout. Normal T3 turns,
+no fixed initial agent model/effort or runtime mode, no agent timeout. Explicit quota exhaustion may reconfigure an already linked thread. Normal T3 turns,
 subagents, worktree setup, permissions and native watcher behavior remain native.
 New launches pass `--worktree origin/<default-branch> --branch soren/issue-<number>` to native T3 (for example, `soren/issue-235`). Before reserving or claiming the work item, the dispatcher checks actual local branch refs and live origin heads, including conflicting parent/child refs. An existing ref leaves the issue unclaimed and reports a collision; an unavailable ref lookup fails closed. The owner must reconcile or remove stale refs only after verifying they are no longer in use. No automatic adoption, deletion, renaming, or random suffix fallback. Git origin must be readable non-interactively. The check is not atomic with native launch: if a later conflict causes launch failure, the existing launch reservation requires normal recovery.
 
@@ -131,8 +131,7 @@ For recovery inspect `work-item-dispatcher/state/<owner>/<repo>/<issue>.json` be
 `t3 thread show THREAD_ID --messages 50 --json`. If the owner verifies no
 thread was created, or no delivery occurred, repair the exact entry and actual
 board status manually. Do not delete a mapping while a conversation may still
-own the work. Closed issues are cleaned only after fresh issue closure checks and a quiescent native thread with no active run, pending request, background task, open PR or active watcher. Unresolved reservations, unreadable threads and open issues retain their state. A reopened Ready issue whose state was cleaned may create a fresh conversation; the previous T3 conversation remains intact. A settled, archived, snoozed or pending-input conversation is
-not automatically woken; explicitly reopen/answer it first. Keep the native
+own the work. Closed issues are cleaned only after fresh issue closure checks and a quiescent native thread with no active run, pending request, background task, open PR or active watcher. Unresolved reservations, unreadable threads and open issues retain their state. A reopened Ready issue whose state was cleaned may create a fresh conversation; the previous T3 conversation remains intact. A settled conversation is not automatically woken. Moving its still-open issue back to Ready explicitly requests a replacement in the existing worktree, subject to the recovery guards below. Archived, snoozed and pending-input conversations are not automatically woken. Keep the native
 watcher enabled for ready PRs; it can stop on merge/close, user stop, exhaustion
 or read failure. In Progress recovery sends a generic check-in to the same
 quiescent thread after the threshold (and not more often than that threshold).
@@ -216,7 +215,26 @@ The installable skill owns the author-facing [GitHub metadata import contract](.
   ```
 
   Registration-only runs never claim work. Add requires an enabled root config and a resolvable native T3 project. The registry may also be edited directly as `{"projects":["/path/to/project"]}`; do not edit concurrently with registration. Empty or missing registry returns setup instructions; removal retains existing thread mappings.
-- Opt in with this root file (see [JSON Schema](t3-workflow.schema.json)):
+- Opt in with `t3-workflow.yaml` (v2; see [JSON Schema](t3-workflow.schema.json)). Legacy JSON v1 remains supported; both files at once are invalid. Install the pinned YAML parser next to the deployed dispatcher before migrating (Node/npm on the host):
+  `npm install --prefix ~/.t3/workflows --no-save --ignore-scripts yaml@2.8.2`.
+  No parser is needed for existing JSON v1 files.
+
+  ```yaml
+  version: 2
+  enabled: true
+  maxWip: 3
+  routing:
+    profile:
+      - "[codex]gpt-6-luna:high"
+      - "[opencode]deepseek-v4-flash:high"
+      - "[opencode]ember:high"
+  ```
+
+  The strings are ordered native provider instance/model/optional reasoning targets. Codex uses `reasoningEffort`, OpenCode uses `variant`; OpenCode shorthand expands to `opencode/<model>` (use a qualified native slug for other upstream providers). Verify the actual instance, slug and reasoning variant on the live host. No quota threshold or task-level routing. Initial dispatch still uses the native project default. Confirmed quota exhaustion suspends ordinary message delivery; the dispatcher reserves and read-backs a model change, then sends one resume message. It never retries the same model with another effort in that chain. If no candidate remains, execution pauses without changing board status. Unknown errors retain existing handling. The per-item chain and reservations survive restart; ambiguous delivery still fails closed.
+
+  For explicit redispatch, settle the old thread and move the issue to Ready. The existing thread must be quiescent with no approvals, background tasks or active watcher; the branch and Git common directory must match. T3 v0.1.16 exposes `existing_worktree` via native MCP but not via the host CLI. Until the CLI exposes this operation, configure a host-only `~/.t3/workflows/work-item-dispatcher/mcp-client.json` (mode 0600) with `url` (loopback /mcp endpoint) and `token` (an authorized native T3 OAuth MCP client access token, not a pairing token). Do not commit it. The dispatcher never logs credentials or sends them to GitHub. Without this explicit host capability it leaves Ready unchanged and reports `replacement-client-required`. A new top-level conversation reuses the exact worktree and starts with a resume brief; the previous mapping is retained in history. It does not automatically replace threads left In Progress or In Review. Native watcher/feedback reconciliation is part of the new brief. Lost launch acknowledgements are reconciled by the reserved title and verified workspace, not blindly retried.
+
+  Legacy v1 example:
 
   ```json
   {
@@ -253,6 +271,7 @@ The installable skill owns the author-facing [GitHub metadata import contract](.
 ## Tests
 
 ```bash
+npm install --prefix t3-workflow/work-item-dispatcher --no-save --ignore-scripts yaml@2.8.2
 node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-item-dispatcher.ts
 node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 ```
