@@ -1467,18 +1467,86 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     return deferredFeedback ?? "unchanged";
   });
 }
-workflow(DISPATCHER, {
-  version: 6, concurrency: 1,
-  payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
-  triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
-}, Effect.fn(function* (tick, run) {
+// Presentation is separate from durable coordination and persisted state.
+const eventLabels = {
+  started:"Dispatched a new conversation", resumed:"Resumed the existing conversation",
+  redispatched:"Resumed in a new conversation", comments:"Delivered issue feedback",
+  "pr-feedback":"Delivered PR feedback", reminded:"Sent an idle check-in",
+  recovered:"Recovered thread mapping", "delivery-recovered":"Recovered delivery acknowledgement",
+  "state-cleaned":"Removed verified closed-issue mapping",
+  "quota-resumed":"Switched routing profile and resumed", "quota-paused":"Routing profiles exhausted; paused",
+  "project-registered":"Project registered", "project-unregistered":"Project unregistered"
+};
+const errorLabels = {
+  "replacement-recovery-required":"Replacement requires recovery",
+  "replacement-client-required":"Redispatch requires the host MCP client",
+  "launch-recovery-required":"Launch requires recovery",
+  "delivery-recovery-required":"Delivery requires recovery",
+  "mapping-recovery-required":"Thread mapping requires recovery",
+  "quota-recovery-required":"Quota routing requires recovery"
+};
+const blockerLabels = {
+  notSettled:"Conversation is not settled", archived:"Conversation is archived",
+  snoozed:"Conversation is snoozed", blockedOnThreadWait:"Waiting on another thread",
+  pendingRequestCount:"Pending user input", pendingBackgroundTasks:"Background work is still present",
+  activeRunId:"Active or unresolved run", activePrWatcher:"Active PR watcher",
+  unsupportedStatus:"Unsupported conversation status", missingProjectId:"Missing native project ID",
+  missingWorktree:"Missing or invalid worktree path", branchMismatch:"Branch does not match mapping",
+  threadChanged:"Conversation changed during preflight",
+  replacementIdentityMismatch:"Replacement conversation identity or workspace does not match",
+  ambiguousReplacementTitle:"Multiple replacement conversations match the reservation",
+  replacementThreadNotFound:"No replacement conversation matches the reservation",
+  replacementTitleUnavailable:"Replacement title is unavailable",
+  postClaimGuardChanged:"Guard changed after board claim; reservation retained"
+};
+function formatDispatcherOutput(rows) {
+  return rows.map(row=>{
+    const target=row.repository ? row.repository+(row.issueNumber===undefined?"":" #"+row.issueNumber)
+      : row.project??"Dispatcher";
+    const lines=[];
+    if(row.error)lines.push("ERROR: "+(errorLabels[row.error]??row.error));
+    if(row.deferred)lines.push("DEFERRED: "+({redispatch:"Redispatch",feedback:"Feedback delivery",
+      "issue-unavailable":"Issue unavailable"}[row.deferred]??row.deferred));
+    if(row.skipped)lines.push("SKIPPED: "+row.skipped);
+    if(row.event)lines.push("EVENT: "+(eventLabels[row.event]??row.event)+(row.from?" (from "+row.from+")":""));
+    if(row.synced?.length)lines.push("SYNCED: "+row.synced.join(", "));
+    for(const [field,targets] of Object.entries(row.syncedRelationships??{}))
+      lines.push("SYNCED: "+field+" "+targets.map(n=>"#"+n).join(", "));
+    if(row.changed===false)lines.push("No registry changes needed.");
+    if(row.reason)lines.push(row.reason);
+    if(row.blockingReasons?.length)
+      lines.push("Blocked by: "+row.blockingReasons.map(reason=>blockerLabels[reason]??reason).join("; "));
+    if(row.details?.length && !row.details.every(detail=>row.error?.includes(detail)))
+      lines.push(...row.details.map(detail=>"Detail: "+detail));
+    if(row.help)lines.push(row.help);
+    return target+" — "+(lines.length?lines.join("\n  "):"No change.");
+  }).join("\n\n");
+}
+function formatDispatchPlan(reg,eligible,tracked,fresh,capacity,repoCapacity,reason) {
+  const labels={
+    "metadata-sync-blocked":"Backlog metadata sync blocks dispatch",
+    "eligibility-lookup-failed":"Eligibility lookup failed",
+    "no-eligible-items":"No eligible work items",
+    "wip-capacity-exhausted":"WIP capacity exhausted",
+    "eligible-items-already-tracked":"All eligible items already have a mapping",
+    "fresh-dispatch-available":"Fresh work is available for dispatch"
+  };
+  return [
+    reg.repo+" — Dispatch plan",
+    "Eligible: "+eligible+" ("+tracked+" tracked, "+fresh+" new)",
+    "Available slots: "+Math.max(0,capacity)+"/"+CONFIG.concurrency+" global; "+
+      Math.max(0,repoCapacity)+"/"+policy(reg).maxWip+" repository",
+    "Status: "+labels[reason]+"."
+  ].join("\n");
+}
+const dispatchTick = Effect.fn(function* (tick, run) {
   if (tick.addProject !== undefined || tick.removeProject !== undefined) {
     const result = yield* step("update-project-registration", {returns:Json}, io(() => changeRegistration(tick)));
     yield* title(result.error ? "Project registration error" : result.event);
     return [result];
   }
   const registered = yield* step("discover-projects", { returns: Json }, io(registry));
-  const out = [], boards = [];
+  const out = [], boards = [], plans = [];
   let capacity = CONFIG.concurrency;
   for (const e of registered) {
     if (e.error) { out.push(e); capacity=0; continue; }
@@ -1506,11 +1574,11 @@ workflow(DISPATCHER, {
     let repoCapacity=remaining;
     const consume = (n=1) => { capacity-=n; repoCapacity-=n; };
     const canDispatch = () => capacity>0 && repoCapacity>0;
-    let eligible=[];
+    let eligible=[], eligibilityFailed=false;
     if(syncOk) {
       const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
       if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors); }
-      else out.push({repository:reg.repo,error:"Eligibility lookup failed"});
+      else { eligibilityFailed=true; out.push({repository:reg.repo,error:"Eligibility lookup failed"}); }
     }
     for(const s of tracked) {
       const item=items.find(i=>i.id===s.itemId), ready=eligible.find(i=>i.issueNumber===s.issueNumber);
@@ -1549,13 +1617,14 @@ workflow(DISPATCHER, {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
     const existing=new Set(tracked.map(s=>s.issueNumber));
-    yield* step.try("dispatch-plan-"+reg.repo,{returns:Json},io(async()=>{
+    const plan=yield* step.try("dispatch-plan-"+reg.repo,{returns:Str},io(async()=>{
       const fresh=eligible.filter(i=>!existing.has(i.issueNumber)).length;
-      return {eligible:eligible.length,trackedEligible:eligible.length-fresh,freshEligible:fresh,
-        globalSlots:Math.max(0,capacity),repositorySlots:Math.max(0,repoCapacity),
-        reason:!syncOk?"metadata-sync-blocked":!eligible.length?"no-eligible-items":
-          !canDispatch()?"wip-capacity-exhausted":!fresh?"eligible-items-already-tracked":"fresh-dispatch-available"};
+      const reason=!syncOk?"metadata-sync-blocked":eligibilityFailed?"eligibility-lookup-failed":
+        !eligible.length?"no-eligible-items":!canDispatch()?"wip-capacity-exhausted":
+        !fresh?"eligible-items-already-tracked":"fresh-dispatch-available";
+      return formatDispatchPlan(reg,eligible.length,eligible.length-fresh,fresh,capacity,repoCapacity,reason);
     }));
+    if(plan.outcome==="done")plans.push(plan.value);
     for(const item of eligible) {
       if(!canDispatch()) break;
       if(existing.has(item.issueNumber)) continue;
@@ -1572,7 +1641,16 @@ workflow(DISPATCHER, {
         out.push({repository:reg.repo,issueNumber:item.issueNumber,error:result.value});
     }
   }
-  if(!out.length) return yield* skip("No actionable work items or events");
+  if(!out.length) return yield* skip(["No actionable work items or events",...plans].join("\n\n"));
   yield* title("Dispatcher: "+out.filter(x=>x.from).length+" dispatched · "+out.filter(x=>x.event).length+" events · "+out.filter(x=>x.skipped).length+" skipped · "+out.filter(x=>x.deferred).length+" deferred · "+out.filter(x=>x.error).length+" errors");
   return out;
+});
+
+workflow(DISPATCHER, {
+  version: 6, concurrency: 1, returns: Str,
+  payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
+  triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
+}, Effect.fn(function* (tick, run) {
+  const rows=yield* dispatchTick(tick,run);
+  return formatDispatcherOutput(rows);
 }));
