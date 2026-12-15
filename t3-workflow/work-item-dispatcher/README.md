@@ -96,7 +96,7 @@ t3 thread list --project "$PWD" --json
 t3 thread show THREAD_ID --messages 50 --json
 ```
 
-Inspect the journal and persistent state for configuration, branch conflicts, or uncertain launch/delivery. Reconcile against GitHub and native T3 before manual repairs. Pending input, archived/settled/snoozed threads and unknown background work block sends; verified native PR monitors do not block explicit feedback. Closed items are cleaned only after verified closure and quiescence.
+Inspect the journal and persistent state for configuration, branch conflicts, or uncertain launch/delivery. The `dispatch-plan` step shows available WIP slots and tracked versus fresh eligible items. Redispatch guards report blocking reasons; a missing or inaccessible issue is deferred and its mapping retained until closure or deletion is independently verified. Never infer deletion from a 404 alone. Reconcile against GitHub and native T3 before manual repairs. Pending input, archived/settled/snoozed threads and unknown background work block sends; verified native PR monitors do not block explicit feedback. Closed items are cleaned only after verified closure and quiescence.
 
 ## Tests
 
