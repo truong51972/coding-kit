@@ -65,7 +65,6 @@ jobs:
       - name: T3 workflow
         if: steps.scope.outputs.t3 == 'true'
         run: |
-          npm install --prefix t3-workflow/work-item-dispatcher --no-save --ignore-scripts yaml@2.8.2
           node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-item-dispatcher.ts
           node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 
