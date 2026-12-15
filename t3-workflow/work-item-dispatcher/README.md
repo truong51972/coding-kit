@@ -68,7 +68,7 @@ Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional.
 
 Settle the old conversation and move its issue to Ready. The old thread must be quiescent with no pending input, background tasks or active watcher. The branch and Git common directory must match.
 
-T3 v0.1.16 requires its native MCP `existing_worktree` launch capability for this feature. Configure host-only `~/.t3/workflows/work-item-dispatcher/mcp-client.json` (mode 0600) with `url` (loopback `/mcp`) and an authorized OAuth MCP access `token`, not a pairing token. Never commit credentials. Without this capability Ready stays unchanged. Ordinary dispatch does not require this file.
+Redispatch uses native `t3 thread start` with the verified old HEAD commit as the base and a new `soren/issue-<number>-resume-N` branch. The source must be clean (including untracked files); commit or reconcile changes first. The old conversation and checkout remain untouched. The new conversation reconciles existing PRs and updates the verified PR head without a force-push or duplicate PR. Ignored files and local environment artifacts are not copied. A reservation prevents blind retries after uncertain launch acknowledgements. No separate MCP client or credentials are required.
 
 ## Thread initialization and identity
 
@@ -105,4 +105,4 @@ node --experimental-strip-types --check t3-workflow/work-item-dispatcher/work-it
 node --test t3-workflow/work-item-dispatcher/tests/workflow.test.mjs
 ```
 
-Mocked tests do not replace live host smoke tests for native delivery, identities, quota routing and existing-worktree redispatch.
+Mocked tests do not replace live host smoke tests for native delivery, identities, quota routing and native fresh-worktree redispatch.
