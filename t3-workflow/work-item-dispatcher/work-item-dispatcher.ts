@@ -1368,19 +1368,18 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";
     const observation=yield* io(()=>readThread(reg,state.threadId),"Read tracked thread");
     const t=observation.thread;
-    if(t.settled) {
-      if(eligible&&allowResume&&norm(status)===norm(policy(reg).readyStatus))
-        return yield* redispatch(reg,state,eligible,t,tickId);
-      return "unchanged";
-    }
+    if(t.settled&&eligible&&allowResume&&norm(status)===norm(policy(reg).readyStatus))
+      return yield* redispatch(reg,state,eligible,t,tickId);
+    // A settled thread must not resume or receive feedback. Still discover
+    // feedback so it remains visible as deferred until an explicit redispatch.
     const active=isWip(reg,status);
-    if(active&&(quotaExhausted(observation.error)||state.quotaRecovery?.phase==="pending"||
+    if(!t.settled&&active&&(quotaExhausted(observation.error)||state.quotaRecovery?.phase==="pending"||
         (state.quotaRecovery&&t.latestRunId===state.quotaRecovery.runId))) {
       if(t.archived||t.snoozed)return "unchanged";
       return yield* quotaRecover(reg,state,observation);
     }
     // A completed non-quota turn ends the previous bounded fallback chain.
-    if(state.quotaRecovery&&["completed","idle"].includes(t.status)&&!quotaExhausted(observation.error)) {
+    if(!t.settled&&state.quotaRecovery&&["completed","idle"].includes(t.status)&&!quotaExhausted(observation.error)) {
       const {quotaRecovery,...rest}=state;
       state=rest;
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Clear completed quota recovery");
@@ -1402,6 +1401,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
       feedbackError = error;
     }
     if (batch.trusted.length) {
+      if(t.settled)return feedbackDeferred(t);
       const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
       const result = yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
         patch:{cursor:batch.cursor,lastReminderAt:now},
@@ -1421,6 +1421,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
       }
     }
     if(feedback.length) {
+      if(t.settled)return feedbackDeferred(t);
       const result = yield* deliver(reg,state,{kind:"pr-feedback",key:"pr-feedback-"+tickId,
         patch:{prSeen:[...(state.prSeen??[]),...feedback.map(e=>e.key)],lastReminderAt:now},
         message:"New pull request feedback (may overlap native watcher events):\n"+feedback.map(e=>e.url).join("\n")});
