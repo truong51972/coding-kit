@@ -79,7 +79,8 @@ function validateState(n,s) {
         ![r.title,r.worktreePath,r.projectId].every(nonempty)||
         (r.branch===undefined
           ? !nonempty(r.requestId) // Preserve existing reservations; never relaunch an ambiguous old request.
-          : r.branch!==resumeBranch(n,(s.previousThreadIds?.length??0)+1)||!validCommit(r.baseCommit)))
+          : r.branch!==resumeBranch(n,(s.previousThreadIds?.length??0)+1)||
+            (r.baseCommit!==undefined&&!validCommit(r.baseCommit))))
       throw new Error("Invalid replacement reservation");
   }
   if (s.previousThreadIds !== undefined && (!Array.isArray(s.previousThreadIds) ||
@@ -1296,15 +1297,6 @@ async function verifyExistingWorkspace(reg,t) {
   if(common!==rootCommon||branch!==t.branch)throw new Error("Existing worktree is not verified");
   return path;
 }
-async function sourceSnapshot(reg,t) {
-  const path=await verifyExistingWorkspace(reg,t);
-  const commit=await cmd("git",["rev-parse","--verify","HEAD^{commit}"],path);
-  if(!validCommit(commit))throw new Error("Invalid source commit");
-  // Refuse to abandon tracked, staged or untracked work. Ignored artifacts stay in the old checkout.
-  const dirty=!!await cmd("git",["status","--porcelain=v1","--untracked-files=all"],path);
-  return {path,commit,dirty};
-}
-const sameSource=(a,b)=>a.path===b.path&&a.commit===b.commit&&!b.dirty;
 function adoptReplacement(reg,state,thread) {
   return Effect.gen(function*(){
     const r=state.replacement;
@@ -1321,8 +1313,9 @@ function adoptReplacement(reg,state,thread) {
     if(r.branch!==undefined) {
       const path=yield* io(()=>verifyExistingWorkspace(reg,thread),"Verify new worktree");
       if(path===r.worktreePath)return replacementRequired("replacementIdentityMismatch");
-      // A fast agent may have made further commits; the pinned source must still be an ancestor.
-      yield* io(()=>cmd("git",["merge-base","--is-ancestor",r.baseCommit,"HEAD"],path),"Verify replacement base commit");
+      // Reservations from SDK v7 pinned a commit; honor that older launch contract.
+      if(r.baseCommit!==undefined)
+        yield* io(()=>cmd("git",["merge-base","--is-ancestor",r.baseCommit,"HEAD"],path),"Verify legacy replacement base commit");
     }
     const {replacement,quotaRecovery,...prior}=state;
     yield* io(()=>writeState(reg.repo,state.issueNumber,{...prior,branch:expected,title:r.title,threadId:thread.threadId,
@@ -1344,8 +1337,7 @@ function redispatch(reg,state,item,t,tickId) {
   return Effect.gen(function*(){
     const blockers=replacementBlockers(t,state);
     if(blockers.length)return replacementGuardResult(blockers);
-    const source=yield* io(()=>sourceSnapshot(reg,t),"Verify source worktree and commit");
-    if(source.dirty)return "replacement-deferred:uncommittedChanges";
+    const sourcePath=yield* io(()=>verifyExistingWorkspace(reg,t),"Verify source worktree");
     const first=yield* io(()=>preflight(reg,item),"Redispatch preflight");
     if(first)return first;
     const title=launchTitle(reg,state.issueNumber,"resume-"+tickId);
@@ -1354,7 +1346,7 @@ function redispatch(reg,state,item,t,tickId) {
       return replacementRequired("replacementBranchCollision");
     const threads=yield* io(()=>listThreads(reg),"Check replacement title");
     if(!Array.isArray(threads)||threads.some(x=>x.title===title))return replacementRequired("replacementTitleUnavailable");
-    const reservation={...state,replacement:{title,projectId:t.projectId,worktreePath:source.path,branch,baseCommit:source.commit}};
+    const reservation={...state,replacement:{title,projectId:t.projectId,worktreePath:sourcePath,branch}};
     yield* io(()=>writeState(reg.repo,state.issueNumber,reservation),"Reserve replacement thread");
     const checked=yield* io(()=>preflight(reg,item),"Redispatch pre-claim");
     const old=(yield* io(()=>readThread(reg,state.threadId),"Verify settled thread")).thread;
@@ -1362,23 +1354,21 @@ function redispatch(reg,state,item,t,tickId) {
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Release unsent replacement");
       return checked??replacementGuardResult([...replacementBlockers(old,state),"threadChanged"]);
     }
-    const current=yield* io(()=>sourceSnapshot(reg,old),"Recheck source worktree");
-    if(!sameSource(source,current)) {
+    if((yield* io(()=>verifyExistingWorkspace(reg,old),"Recheck source worktree"))!==sourcePath) {
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Release changed source reservation");
-      return "replacement-deferred:"+(current.dirty?"uncommittedChanges":"sourceCommitChanged");
+      return "replacement-deferred:threadChanged";
     }
     yield* io(()=>setInProgress(reg,item.itemId),"Redispatch board claim");
     const last=(yield* io(()=>readThread(reg,state.threadId),"Final settled thread check")).thread;
     if(!replaceable(last,state)||last.worktreePath!==t.worktreePath||last.projectId!==t.projectId||
         !(yield* io(()=>activeRecoveryItem(reg,state),"Verify replacement board claim")))return replacementRequired("postClaimGuardChanged");
-    const finalSource=yield* io(()=>sourceSnapshot(reg,last),"Verify final source worktree");
-    if(!sameSource(source,finalSource))return replacementRequired("postClaimGuardChanged");
+    if((yield* io(()=>verifyExistingWorkspace(reg,last),"Verify final source worktree"))!==sourcePath)
+      return replacementRequired("postClaimGuardChanged");
     const message=briefFor(reg,state.issueNumber)+
-      "\n\nResume the existing work item. The previous conversation was settled. This is a new worktree based on the verified source commit "+source.commit+
-      " from branch "+t.branch+". Verify that commit is an ancestor of HEAD before making changes. Reconcile existing work, issue/PR feedback and CI. "+
-      "Inspect the issue's Development links and existing PRs before publishing. If an open implementation PR exists, verify its actual head repository and branch, integrate its latest remote commits and update that same PR using the authorized GHA identity and a non-force push to its verified head. Do not create a duplicate PR, force-push, retarget a PR, or modify the old worktree. If the PR head cannot be safely updated, report the blocker. If no implementation PR exists, continue using the new branch according to the agentic-sdlc skill. Reattach the native PR watcher when appropriate.";
+      "\n\nPrevious worktree: "+JSON.stringify(sourcePath)+
+      ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.";
     const threadId=yield* io(async()=>{
-      const launched=await native(reg,["start",reg.project,message,"--worktree",source.commit,"--branch",branch,"--title",title]);
+      const launched=await native(reg,["start",reg.project,message,"--worktree","origin/"+reg.baseBranch,"--branch",branch,"--title",title]);
       if(!validThreadId(launched.threadId))throw new Error("Missing native thread ID");
       return launched.threadId;
     },"Launch native replacement worktree");
@@ -1510,8 +1500,6 @@ const blockerLabels = {
   unsupportedStatus:"Unsupported conversation status", missingProjectId:"Missing native project ID",
   missingWorktree:"Missing or invalid worktree path", branchMismatch:"Branch does not match mapping",
   threadChanged:"Conversation changed during preflight",
-  uncommittedChanges:"Old worktree has uncommitted or untracked changes; commit or reconcile them first",
-  sourceCommitChanged:"Source commit changed during preflight",
   workspacePreparing:"New worktree is still preparing; reservation retained",
   replacementBranchCollision:"Replacement branch already exists; reconcile the existing ref",
   replacementIdentityMismatch:"Replacement conversation identity or workspace does not match",
@@ -1670,7 +1658,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
 });
 
 workflow(DISPATCHER, {
-  version: 7, concurrency: 1, returns: Str,
+  version: 8, concurrency: 1, returns: Str,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {
