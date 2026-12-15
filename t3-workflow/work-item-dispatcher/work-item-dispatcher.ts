@@ -116,7 +116,7 @@ function failureCategory(value) {
   if (/rate limit|too many requests|HTTP 429/i.test(message)) return " (rate limited)";
   if (/forbidden|resource not accessible|permission|HTTP 403/i.test(message)) return " (permission denied)";
   if (/unauthorized|authentication|HTTP 401/i.test(message)) return " (authentication failed)";
-  if (/not found|HTTP 404/i.test(message)) return " (not found)";
+  if (/not found|HTTP 404|could not resolve to an issue or pull request/i.test(message)) return " (not found)";
   if (/timeout|timed out|network|connection|HTTP 5\d\d/i.test(message)) return " (transport or server error)";
   return "";
 }
@@ -1222,8 +1222,16 @@ function recoverDelivery(reg,state) {
 function cleanupClosed(reg,state) {
   return Effect.gen(function* () {
     const n=state.issueNumber;
-    const readIssue=()=>gh(["issue","view",String(n),"--repo",reg.repo,"--json","number,state"]);
+    const readIssue=async()=>{
+      try { return await gh(["issue","view",String(n),"--repo",reg.repo,"--json","number,state"]); }
+      catch(e) {
+        // GitHub may conceal access. Missing is not proof of deletion.
+        if(e instanceof SyncError && e.message==="gh command failed (not found)")return null;
+        throw e;
+      }
+    };
     const issue=yield* io(readIssue,"Verify issue closure");
+    if(issue===null)return "issue-unavailable";
     if(issue.state!=="CLOSED"||issue.number!==n) return "inactive";
     const t=(yield* io(()=>readThread(reg,state.threadId),"Verify thread quiescence")).thread;
     if(!["idle","completed","failed","cancelled","interrupted"].includes(t.status) ||
@@ -1233,6 +1241,7 @@ function cleanupClosed(reg,state) {
        t.linkedPullRequest?.watching || (t.openPullRequestCount??0)>0 ||
        (t.linkedPullRequest && t.openPullRequestCount===undefined)) return "inactive";
     const latest=yield* io(readIssue,"Recheck issue closure");
+    if(latest===null)return "issue-unavailable";
     if(latest.state!=="CLOSED"||latest.number!==n) return "inactive";
     const prior=yield* io(()=>readState(reg.repo,n),"Read state before cleanup");
     if(!prior || prior.phase!=="linked" || prior.pendingDelivery || prior.threadId!==state.threadId)
@@ -1270,13 +1279,31 @@ async function launchExisting(client,args) {
     throw new Error("Native existing-worktree acknowledgement missing");
   return reply.result.structuredContent;
 }
-function replaceable(t,state) {
-  return t.settled===true&&!t.archived&&!t.snoozed&&!t.blockedOnThreadWait&&
-    t.activeRunId===null&&t.pendingRequestCount===0&&Array.isArray(t.pendingBackgroundTasks)&&
-    t.pendingBackgroundTasks.length===0&&
-    !(t.pullRequests??[]).some(p=>p.watching)&&!t.linkedPullRequest?.watching&&
-    nonempty(t.projectId)&&isAbsolute(t.worktreePath??"")&&nonempty(t.branch)&&
-    t.branch===(state.branch??issueBranch(state.issueNumber));
+function replacementBlockers(t,state) {
+  const reasons=[];
+  if(t.settled!==true)reasons.push("notSettled");
+  for(const flag of ["archived","snoozed","blockedOnThreadWait"])
+    if(t[flag])reasons.push(flag);
+  if(t.activeRunId!==null||["running","queued","starting","preparing"].includes(t.status))
+    reasons.push("activeRunId");
+  if(t.pendingRequestCount!==0)reasons.push("pendingRequestCount");
+  // Native T3 threadDetail omits pendingBackgroundTasks when the list is empty.
+  const tasks=t.pendingBackgroundTasks===undefined?[]:t.pendingBackgroundTasks;
+  if(!Array.isArray(tasks)||tasks.length)reasons.push("pendingBackgroundTasks");
+  if((t.pullRequests??[]).some(p=>p.watching)||t.linkedPullRequest?.watching)
+    reasons.push("activePrWatcher");
+  if(!nonempty(t.projectId))reasons.push("missingProjectId");
+  if(!isAbsolute(t.worktreePath??""))reasons.push("missingWorktree");
+  if(!nonempty(t.branch)||t.branch!==(state.branch??issueBranch(state.issueNumber)))
+    reasons.push("branchMismatch");
+  return reasons;
+}
+const replaceable=(t,state)=>replacementBlockers(t,state).length===0;
+const replacementRequired=reason=>"replacement-recovery-required:"+reason;
+function replacementGuardResult(reasons) {
+  return reasons.some(r=>["missingProjectId","missingWorktree","branchMismatch"].includes(r))
+    ?replacementRequired(reasons.join(","))
+    :"replacement-deferred:"+reasons.join(",");
 }
 async function verifyExistingWorkspace(reg,t) {
   const path=await realpath(t.worktreePath);
@@ -1293,7 +1320,7 @@ function adoptReplacement(reg,state,thread) {
     const r=state.replacement;
     if(!validThreadId(thread.threadId)||thread.threadId===state.threadId||thread.parentThreadId||
         thread.title!==r.title||thread.projectId!==r.projectId||thread.worktreePath!==r.worktreePath||
-        thread.branch!==(state.branch??issueBranch(state.issueNumber)))return "replacement-recovery-required";
+        thread.branch!==(state.branch??issueBranch(state.issueNumber)))return replacementRequired("replacementIdentityMismatch");
     const {replacement,quotaRecovery,...prior}=state;
     yield* io(()=>writeState(reg.repo,state.issueNumber,{...prior,title:r.title,threadId:thread.threadId,
       previousThreadIds:[...(state.previousThreadIds??[]),state.threadId],lastReminderAt:Date.now()}),"Adopt replacement thread");
@@ -1304,14 +1331,15 @@ function recoverReplacement(reg,state) {
   return Effect.gen(function*(){
     const list=yield* io(()=>listThreads(reg),"Reconcile replacement launch");
     const matches=list.filter(t=>t.title===state.replacement.title&&!t.parentThreadId);
-    if(matches.length!==1)return "replacement-recovery-required";
+    if(matches.length!==1)return replacementRequired(matches.length?"ambiguousReplacementTitle":"replacementThreadNotFound");
     const observation=yield* io(()=>readThread(reg,matches[0].threadId),"Verify replacement workspace");
     return yield* adoptReplacement(reg,state,observation.thread);
   });
 }
 function redispatch(reg,state,item,t,tickId) {
   return Effect.gen(function*(){
-    if(!replaceable(t,state))return "replacement-recovery-required";
+    const blockers=replacementBlockers(t,state);
+    if(blockers.length)return replacementGuardResult(blockers);
     const client=yield* io(replacementClient,"Read host MCP client");
     if(!client)return "replacement-client-required";
     const path=yield* io(()=>verifyExistingWorkspace(reg,t),"Verify existing worktree");
@@ -1319,7 +1347,7 @@ function redispatch(reg,state,item,t,tickId) {
     if(first)return first;
     const title=launchTitle(reg,state.issueNumber,"resume-"+tickId);
     const threads=yield* io(()=>listThreads(reg),"Check replacement title");
-    if(!Array.isArray(threads)||threads.some(x=>x.title===title))return "replacement-recovery-required";
+    if(!Array.isArray(threads)||threads.some(x=>x.title===title))return replacementRequired("replacementTitleUnavailable");
     const requestId=randomUUID();
     const reservation={...state,replacement:{title,requestId,projectId:t.projectId,worktreePath:path}};
     yield* io(()=>writeState(reg.repo,state.issueNumber,reservation),"Reserve replacement thread");
@@ -1327,12 +1355,12 @@ function redispatch(reg,state,item,t,tickId) {
     const old=(yield* io(()=>readThread(reg,state.threadId),"Verify settled thread")).thread;
     if(checked||!replaceable(old,state)||old.worktreePath!==t.worktreePath||old.projectId!==t.projectId) {
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Release unsent replacement");
-      return checked??"replacement-recovery-required";
+      return checked??replacementGuardResult([...replacementBlockers(old,state),"threadChanged"]);
     }
     yield* io(()=>setInProgress(reg,item.itemId),"Redispatch board claim");
     const last=(yield* io(()=>readThread(reg,state.threadId),"Final settled thread check")).thread;
     if(!replaceable(last,state)||last.worktreePath!==t.worktreePath||last.projectId!==t.projectId||
-        !(yield* io(()=>activeRecoveryItem(reg,state),"Verify replacement board claim")))return "replacement-recovery-required";
+        !(yield* io(()=>activeRecoveryItem(reg,state),"Verify replacement board claim")))return replacementRequired("postClaimGuardChanged");
     const message=briefFor(reg,state.issueNumber)+"\n\nResume the existing work item. The previous conversation was settled. Reconcile this existing branch, uncommitted changes, any open PR, CI and all outstanding issue/PR feedback. Do not restart completed work, create a duplicate PR or overwrite changes. Reattach the native PR watcher when appropriate.";
     const launched=yield* io(()=>launchExisting(client,{projectId:t.projectId,title,message,clientRequestId:requestId,
       workspaceStrategy:{type:"existing_worktree",worktreePath:path,branch:t.branch}}),"Launch in existing worktree");
@@ -1439,18 +1467,86 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     return deferredFeedback ?? "unchanged";
   });
 }
-workflow(DISPATCHER, {
-  version: 5, concurrency: 1,
-  payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
-  triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
-}, Effect.fn(function* (tick, run) {
+// Presentation is separate from durable coordination and persisted state.
+const eventLabels = {
+  started:"Dispatched a new conversation", resumed:"Resumed the existing conversation",
+  redispatched:"Resumed in a new conversation", comments:"Delivered issue feedback",
+  "pr-feedback":"Delivered PR feedback", reminded:"Sent an idle check-in",
+  recovered:"Recovered thread mapping", "delivery-recovered":"Recovered delivery acknowledgement",
+  "state-cleaned":"Removed verified closed-issue mapping",
+  "quota-resumed":"Switched routing profile and resumed", "quota-paused":"Routing profiles exhausted; paused",
+  "project-registered":"Project registered", "project-unregistered":"Project unregistered"
+};
+const errorLabels = {
+  "replacement-recovery-required":"Replacement requires recovery",
+  "replacement-client-required":"Redispatch requires the host MCP client",
+  "launch-recovery-required":"Launch requires recovery",
+  "delivery-recovery-required":"Delivery requires recovery",
+  "mapping-recovery-required":"Thread mapping requires recovery",
+  "quota-recovery-required":"Quota routing requires recovery"
+};
+const blockerLabels = {
+  notSettled:"Conversation is not settled", archived:"Conversation is archived",
+  snoozed:"Conversation is snoozed", blockedOnThreadWait:"Waiting on another thread",
+  pendingRequestCount:"Pending user input", pendingBackgroundTasks:"Background work is still present",
+  activeRunId:"Active or unresolved run", activePrWatcher:"Active PR watcher",
+  unsupportedStatus:"Unsupported conversation status", missingProjectId:"Missing native project ID",
+  missingWorktree:"Missing or invalid worktree path", branchMismatch:"Branch does not match mapping",
+  threadChanged:"Conversation changed during preflight",
+  replacementIdentityMismatch:"Replacement conversation identity or workspace does not match",
+  ambiguousReplacementTitle:"Multiple replacement conversations match the reservation",
+  replacementThreadNotFound:"No replacement conversation matches the reservation",
+  replacementTitleUnavailable:"Replacement title is unavailable",
+  postClaimGuardChanged:"Guard changed after board claim; reservation retained"
+};
+function formatDispatcherOutput(rows) {
+  return rows.map(row=>{
+    const target=row.repository ? row.repository+(row.issueNumber===undefined?"":" #"+row.issueNumber)
+      : row.project??"Dispatcher";
+    const lines=[];
+    if(row.error)lines.push("ERROR: "+(errorLabels[row.error]??row.error));
+    if(row.deferred)lines.push("DEFERRED: "+({redispatch:"Redispatch",feedback:"Feedback delivery",
+      "issue-unavailable":"Issue unavailable"}[row.deferred]??row.deferred));
+    if(row.skipped)lines.push("SKIPPED: "+row.skipped);
+    if(row.event)lines.push("EVENT: "+(eventLabels[row.event]??row.event)+(row.from?" (from "+row.from+")":""));
+    if(row.synced?.length)lines.push("SYNCED: "+row.synced.join(", "));
+    for(const [field,targets] of Object.entries(row.syncedRelationships??{}))
+      lines.push("SYNCED: "+field+" "+targets.map(n=>"#"+n).join(", "));
+    if(row.changed===false)lines.push("No registry changes needed.");
+    if(row.reason)lines.push(row.reason);
+    if(row.blockingReasons?.length)
+      lines.push("Blocked by: "+row.blockingReasons.map(reason=>blockerLabels[reason]??reason).join("; "));
+    if(row.details?.length && !row.details.every(detail=>row.error?.includes(detail)))
+      lines.push(...row.details.map(detail=>"Detail: "+detail));
+    if(row.help)lines.push(row.help);
+    return target+" — "+(lines.length?lines.join("\n  "):"No change.");
+  }).join("\n\n");
+}
+function formatDispatchPlan(reg,eligible,tracked,fresh,capacity,repoCapacity,reason) {
+  const labels={
+    "metadata-sync-blocked":"Backlog metadata sync blocks dispatch",
+    "eligibility-lookup-failed":"Eligibility lookup failed",
+    "no-eligible-items":"No eligible work items",
+    "wip-capacity-exhausted":"WIP capacity exhausted",
+    "eligible-items-already-tracked":"All eligible items already have a mapping",
+    "fresh-dispatch-available":"Fresh work is available for dispatch"
+  };
+  return [
+    reg.repo+" — Dispatch plan",
+    "Eligible: "+eligible+" ("+tracked+" tracked, "+fresh+" new)",
+    "Available slots: "+Math.max(0,capacity)+"/"+CONFIG.concurrency+" global; "+
+      Math.max(0,repoCapacity)+"/"+policy(reg).maxWip+" repository",
+    "Status: "+labels[reason]+"."
+  ].join("\n");
+}
+const dispatchTick = Effect.fn(function* (tick, run) {
   if (tick.addProject !== undefined || tick.removeProject !== undefined) {
     const result = yield* step("update-project-registration", {returns:Json}, io(() => changeRegistration(tick)));
     yield* title(result.error ? "Project registration error" : result.event);
     return [result];
   }
   const registered = yield* step("discover-projects", { returns: Json }, io(registry));
-  const out = [], boards = [];
+  const out = [], boards = [], plans = [];
   let capacity = CONFIG.concurrency;
   for (const e of registered) {
     if (e.error) { out.push(e); capacity=0; continue; }
@@ -1478,11 +1574,11 @@ workflow(DISPATCHER, {
     let repoCapacity=remaining;
     const consume = (n=1) => { capacity-=n; repoCapacity-=n; };
     const canDispatch = () => capacity>0 && repoCapacity>0;
-    let eligible=[];
+    let eligible=[], eligibilityFailed=false;
     if(syncOk) {
       const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
       if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors); }
-      else out.push({repository:reg.repo,error:"Eligibility lookup failed"});
+      else { eligibilityFailed=true; out.push({repository:reg.repo,error:"Eligibility lookup failed"}); }
     }
     for(const s of tracked) {
       const item=items.find(i=>i.id===s.itemId), ready=eligible.find(i=>i.issueNumber===s.issueNumber);
@@ -1495,7 +1591,7 @@ workflow(DISPATCHER, {
       } else if(isPreflightSkip(result.value)) {
         consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
       } else if(result.value==="resumed"||result.value==="redispatched") {
-        if(ready)consume();
+        if(ready&&!s.replacement)consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,...(ready?{from:ready.status}:{}),event:result.value});
       } else if(result.value==="reminded-feedback-deferred") {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",error:"Feedback read failed; retry on next tick"});
@@ -1507,10 +1603,28 @@ workflow(DISPATCHER, {
       else if(isFeedbackDeferred(result.value))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"feedback",
           reason:"Thread not sendable; feedback retained for next tick",blockingReasons:deferredReasons(result.value)});
-      else if(result.value.endsWith("recovery-required")||result.value==="replacement-client-required")
+      else if(result.value.startsWith("replacement-deferred:"))
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"redispatch",
+          blockingReasons:deferredReasons(result.value)});
+      else if(result.value==="issue-unavailable")
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"issue-unavailable",
+          reason:"Issue missing or inaccessible; mapping retained pending owner verification"});
+      else if(result.value.startsWith("replacement-recovery-required:")) {
+        if(result.value==="replacement-recovery-required:postClaimGuardChanged"&&ready&&!s.replacement)consume();
+        out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"replacement-recovery-required",
+          blockingReasons:deferredReasons(result.value)});
+      } else if(result.value.endsWith("recovery-required")||result.value==="replacement-client-required")
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
     const existing=new Set(tracked.map(s=>s.issueNumber));
+    const plan=yield* step.try("dispatch-plan-"+reg.repo,{returns:Str},io(async()=>{
+      const fresh=eligible.filter(i=>!existing.has(i.issueNumber)).length;
+      const reason=!syncOk?"metadata-sync-blocked":eligibilityFailed?"eligibility-lookup-failed":
+        !eligible.length?"no-eligible-items":!canDispatch()?"wip-capacity-exhausted":
+        !fresh?"eligible-items-already-tracked":"fresh-dispatch-available";
+      return formatDispatchPlan(reg,eligible.length,eligible.length-fresh,fresh,capacity,repoCapacity,reason);
+    }));
+    if(plan.outcome==="done")plans.push(plan.value);
     for(const item of eligible) {
       if(!canDispatch()) break;
       if(existing.has(item.issueNumber)) continue;
@@ -1527,7 +1641,16 @@ workflow(DISPATCHER, {
         out.push({repository:reg.repo,issueNumber:item.issueNumber,error:result.value});
     }
   }
-  if(!out.length) return yield* skip("No actionable work items or events");
+  if(!out.length) return yield* skip(["No actionable work items or events",...plans].join("\n\n"));
   yield* title("Dispatcher: "+out.filter(x=>x.from).length+" dispatched · "+out.filter(x=>x.event).length+" events · "+out.filter(x=>x.skipped).length+" skipped · "+out.filter(x=>x.deferred).length+" deferred · "+out.filter(x=>x.error).length+" errors");
   return out;
+});
+
+workflow(DISPATCHER, {
+  version: 6, concurrency: 1, returns: Str,
+  payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
+  triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
+}, Effect.fn(function* (tick, run) {
+  const rows=yield* dispatchTick(tick,run);
+  return formatDispatcherOutput(rows);
 }));
