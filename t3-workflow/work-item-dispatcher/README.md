@@ -38,7 +38,7 @@ Start omits `--wait`. Event delivery uses native `t3 thread send --json`: start 
 | --- | --- |
 | Ready / Blocked with all native blockers completed | Dispatcher verifies eligibility, reserves and claims In Progress; creates a thread or resumes its existing mapping |
 | Issue feedback | Dispatcher forwards new trusted human comment links |
-| PR general comments / inline feedback / submitted reviews | Dispatcher forwards trusted human links when native T3 uses the human account |
+| PR general comments / inline feedback / submitted reviews | Dispatcher discovers trusted human links independently of thread sendability and retries unacknowledged feedback on subsequent ticks, including In Review |
 | CI, head changes, conflict, PR merge/close | Native PR watcher (ask agent to watch until merged) |
 | Idle work in progress | Generic dispatcher check-in after ten minutes of quiescence, regardless of PR state or watcher. Suppress live runs, known background work, user input, archived/settled/snoozed threads and cancelled turns. |
 | Closed issue | Remove JSON state only after confirmed closure, quiescent thread and no unresolved reservation |
@@ -138,7 +138,7 @@ or read failure. In Progress recovery sends a generic check-in to the same
 quiescent thread after the threshold (and not more often than that threshold).
 It does not inspect PR/check state or external jobs, promote PRs, or change
 board status itself. T3 v0.1.16 Waiting can be quiescent even with a native
-watch; active runs, known background work and pending input remain excluded.
+watch. Its [thread detail projection](https://github.com/pingdotgg/t3code/blob/v0.1.16/apps/server/src/mcp/OrchestratorMcpService.ts#L1140-L1152) can expose a historical waiting run as `activeRunId`. Explicit issue/PR feedback can use native queue-mode send in Waiting even with that ID; known background work, delegated thread waits, pending input, archived/settled/snoozed threads remain guarded. Generic idle reminders retain the stricter active-run guard and remain In Progress only. In Review without new feedback is a valid wait, not a reason for periodic reminders. When delivery is guarded, the journal reports deferred feedback and its cursor stays unacknowledged, allowing the next tick to rediscover it directly from GitHub; no extra queue or state migration is needed.
 Feedback-read errors do not suppress a due check-in: failed feedback remains
 eligible for retry, and the tick reports the failure. Before sending, the
 dispatcher rechecks the board and then the thread. A failed read before

@@ -127,7 +127,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         if(thread.pendingRequestCount) {
           value={threadId,requestId:"question",delivery:"answered"};
         } else {
-          const delivery=["running","queued","starting","preparing"].includes(thread.status)?"queued":"started";
+          const delivery=["running","queued","starting","preparing"].includes(thread.status) ||
+            (thread.status==="waiting" && thread.activeRunId!==null)?"queued":"started";
           sent.push({id:threadId,message,delivery});
           if(!hideSend) thread.messages.push({role:"user",text:message});
           if(loseSend) {loseSend=false;throw Error("Lost message acknowledgement");}
@@ -478,6 +479,56 @@ test("owner-viewer PR fallback routes trusted human general, inline and submitte
   await assert.rejects(s.tick("again"),/No actionable/);
   assert.equal(s.sent.length,1);
 });
+test("In Review routes feedback despite T3 Waiting detail exposing a historical run",async()=>{
+  const s=setup();await s.tick("first");s.setStatus(42,"In Review");
+  const t=s.threads.get("thread1");
+  t.status="waiting";t.activeRunId="historical";t.latestRunId="historical";
+  t.pullRequests=[{repository:s.repo,number:99,url:"https://github.com/test/repo/pull/99",watching:true,state:"open"}];
+  s.addComment(101,10101,"User",99);
+  const r=await s.tick("review-feedback");
+  assert.equal(r[0].event,"pr-feedback");
+  assert.equal(s.sent[0].id,"thread1");
+  assert.equal(s.sent[0].delivery,"queued");
+  assert.match(s.sent[0].message,/#issuecomment-101/);
+  assert.equal(s.status(42),"In Review");
+  assert.equal(t.pullRequests[0].watching,true);
+  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.equal(s.state(42).prSeen.length,1);
+  await assert.rejects(s.tick("again"),/No actionable/);
+  assert.equal(s.sent.length,1);
+});
+test("In Review discovers blocked feedback, retries after guard clears, and never sends unsolicited reminders",async()=>{
+  const s=setup();await s.tick("first");s.setStatus(42,"In Review");
+  const t=s.threads.get("thread1");t.status="waiting";t.activeRunId="historical";
+  t.pullRequests=[{repository:s.repo,number:99,url:"https://github.com/test/repo/pull/99",watching:true,state:"open"}];
+  recoveryFixture(s,t);
+  await assert.rejects(s.tick("no-feedback"),/No actionable/);
+  s.addComment(101,10101,"User",99);
+  for (const [field,value,clear] of [
+    ["pendingRequestCount",1,0],["blockedOnThreadWait",true,false],
+    ["pendingBackgroundTasks",[{taskId:"native"}],[]],["snoozed",true,false],
+    ["settled",true,false],["archived",true,false],
+  ]) {
+    t[field]=value;
+    const r=await s.tick("blocked-"+field);
+    assert.equal(r[0].deferred,"feedback");
+    assert.equal(s.state(42).prSeen.length,0);
+    assert.equal(s.state(42).pendingDelivery,undefined);
+    assert.equal(s.sent.length,0);
+    t[field]=clear;
+  }
+  // A user question arriving after reservation must not consume the event.
+  s.onThreadRead(()=>{if(s.state(42)?.pendingDelivery)t.pendingRequestCount=1;});
+  assert.equal((await s.tick("late-question"))[0].deferred,"feedback");
+  assert.equal(s.state(42).pendingDelivery,undefined);
+  assert.equal(s.state(42).prSeen.length,0);
+  assert.equal(s.sent.length,0);
+  s.onThreadRead(()=>{});t.pendingRequestCount=0;
+  assert.equal((await s.tick("retry"))[0].event,"pr-feedback");
+  assert.equal(s.sent.length,1);
+  assert.equal(s.state(42).prSeen.length,1);
+  await assert.rejects(s.tick("no-repeat"),/No actionable/);
+});
 test("replayed route step rereads durable state instead of repeating a sent event",async()=>{
   const s=setup();await s.tick("first");
   const old={...s.state(42)};
@@ -491,7 +542,8 @@ test("replayed route step rereads durable state instead of repeating a sent even
 test("pending question preserves comment cursor until native thread can accept input",async()=>{
   const s=setup();await s.tick("first");
   const t=s.threads.get("thread1");t.pendingRequestCount=1;s.addComment(10);
-  await assert.rejects(s.tick("waiting"),/No actionable/);
+  const waiting=await s.tick("waiting");
+  assert.equal(waiting[0].deferred,"feedback");
   assert.equal(s.state(42).cursor,0);
   t.pendingRequestCount=0;
   await s.tick("answer");
