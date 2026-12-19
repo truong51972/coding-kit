@@ -48,7 +48,7 @@ Do not use the section to authorize dispatch or other lifecycle transitions.
 
 Legacy headings and nested subsections are not accepted. Pending metadata is
 not proof of native writes; verify native fields and never recreate consumed
-entries. Follow the shared [backlog](../references/backlog.md) and
-[implementation](../references/implementation.md) rules for readiness and
+entries. Follow the shared [backlog](../references/manage-backlog.md) and
+[implementation](../references/implement-work-item.md) rules for readiness and
 execution prerequisites. If board membership is needed, arrange it via native
 automation or an authorized user.

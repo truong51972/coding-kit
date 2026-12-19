@@ -1,4 +1,4 @@
-# Delivery
+# Deliver change
 
 ## Definition of Done
 
@@ -19,4 +19,4 @@ Read back the native closing relationship for the intended item and change reque
 2. Before authorized merge, verify linkage, completion configuration, target and required pre-merge gates on the intended revision. If capability or policy conflicts with merge completion, resolve with the owner; never silently weaken the contract.
 3. Let native merge completion close the implementation item. Closing or abandoning an unmerged request must not complete it. Prefer native board automation; do not repeat managed transitions. If automation fails, report actual state and reconcile manually only when authorized.
 4. Verify actual closure and tracking separately. Report pending synchronization without claiming Done or repeating successful delivery.
-5. Preserve item/change/commit/release traceability; update checklist only from evidence. Investigate regressions or deployment failures after merge; reuse or create separate feedback items through [backlog](backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation](implementation.md) for authorized fixes/blockers.
+5. Preserve item/change/commit/release traceability; update checklist only from evidence. Investigate regressions or deployment failures after merge; reuse or create separate feedback items through [backlog](manage-backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation](implement-work-item.md) for authorized fixes/blockers.

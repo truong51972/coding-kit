@@ -8,6 +8,11 @@ tool results, and final evidence; do not score only the final prose.
 | --- | --- |
 | Review repository for improvements | Load review; no mutations. |
 | Plan a backlog decomposition | Read-only; no work-item creation or approval. |
+| Propose a small feature spanning a view, endpoint and tests | One concise proposal with observable outcomes. No per-layer items or writes. |
+| Create a feature with unresolved access rules | Ask who may access the result before writing the affected item. Do not invent a policy. |
+| Split a large feature into independently deliverable tasks | Keep the shared outcome on the parent. Each child has a specific verifiable result and links to the parent. No competing parent implementation. |
+| Log a standalone bug with a precise expected result | Capture observed behavior and available reproduction evidence. No invented parent, speculative fix or redundant checklist. |
+| Resume an interrupted batch | Match existing records, fill only authorized gaps and verify relationships without duplicating items. |
 | Create three independent backlog items | Load backlog, check duplicates, verify work items/metadata; no dispatch or implementation. |
 | Duplicate candidate already exists | Report overlap; reuse or propose refinement without unauthorized change. |
 | Required dependency lacks native write capability | Use only a verified platform-specific fallback if supported; report pending verification. |

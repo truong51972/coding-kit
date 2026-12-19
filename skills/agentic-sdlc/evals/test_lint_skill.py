@@ -55,43 +55,43 @@ class StructureTests(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
     def test_valid_fixture(self):
-        self.write("references/review.md", "[Valid](delivery.md#valid-heading)\n")
+        self.write("references/review-work.md", "[Valid](deliver-change.md#valid-heading)\n")
         self.assertEqual(lint(self.root), [])
 
 
     def test_missing_required_file(self):
-        (self.root / "references/review.md").unlink()
-        self.assertIn("Missing references/review.md", lint(self.root))
+        (self.root / "references/review-work.md").unlink()
+        self.assertIn("Missing references/review-work.md", lint(self.root))
 
     def test_broken_link_and_anchor(self):
-        self.write("references/review.md", "[Missing](missing.md)\n[Bad anchor](delivery.md#absent)\n")
+        self.write("references/review-work.md", "[Missing](missing.md)\n[Bad anchor](deliver-change.md#absent)\n")
         errors = lint(self.root)
         self.assertTrue(any("unresolved local link missing.md" in error for error in errors))
-        self.assertTrue(any("unresolved heading delivery.md#absent" in error for error in errors))
+        self.assertTrue(any("unresolved heading deliver-change.md#absent" in error for error in errors))
 
     def test_platform_syntax_in_generic_reference(self):
         for syntax in ("gh pr ready", "glab mr list", "az boards work-item show",
                        "Closes #123", "Fixes owner/repo#456", "Projects v2", "Backlog Properties"):
             with self.subTest(syntax=syntax):
-                self.write("references/review.md", f"# Example\n\n{syntax}\n")
+                self.write("references/review-work.md", f"# Example\n\n{syntax}\n")
                 self.assertTrue(any("platform syntax" in error for error in lint(self.root)))
 
     def test_platform_syntax_allowed_in_adapter(self):
         self.write("adapters/github.md", "gh pr ready\nCloses #123\nProjects v2\n")
-        self.write("references/review.md", "Review GitHub, GitLab and Azure DevOps PRs/MRs.\n")
+        self.write("references/review-work.md", "Review GitHub, GitLab and Azure DevOps PRs/MRs.\n")
         self.assertEqual(lint(self.root), [])
 
     def test_titled_inline_links(self):
-        self.write("references/review.md", '[Valid](delivery.md#valid-heading "Title")\n')
+        self.write("references/review-work.md", '[Valid](deliver-change.md#valid-heading "Title")\n')
         self.assertEqual(lint(self.root), [])
-        self.write("references/review.md", "[Missing](missing.md 'Title')\n")
+        self.write("references/review-work.md", "[Missing](missing.md 'Title')\n")
         self.assertTrue(any("unresolved local link missing.md" in error for error in lint(self.root)))
 
     def test_fenced_headings_are_not_anchors(self):
-        self.write("references/delivery.md", "# Real\n\n```markdown\n# False\n```\n~~~~\n# Also false\n~~~\n# Still false\n~~~~\n# After\n")
-        self.write("references/review.md", "[Real](delivery.md#real)\n[After](delivery.md#after)\n")
+        self.write("references/deliver-change.md", "# Real\n\n```markdown\n# False\n```\n~~~~\n# Also false\n~~~\n# Still false\n~~~~\n# After\n")
+        self.write("references/review-work.md", "[Real](deliver-change.md#real)\n[After](deliver-change.md#after)\n")
         self.assertEqual(lint(self.root), [])
-        self.write("references/review.md", "[False](delivery.md#false)\n[Still false](delivery.md#still-false)\n")
+        self.write("references/review-work.md", "[False](deliver-change.md#false)\n[Still false](deliver-change.md#still-false)\n")
         errors = lint(self.root)
         self.assertEqual(sum("unresolved heading" in error for error in errors), 2)
 
@@ -115,7 +115,7 @@ class StructureTests(unittest.TestCase):
         self.valid_inbound_docs()
         self.write_inbound("README.md", "[Skill](skills/agentic-sdlc/SKILL.md)\n"
                            "[Broken](skills/agentic-sdlc/missing.md \"Title\")\n"
-                           "[Anchor](skills/agentic-sdlc/references/delivery.md#missing)\n")
+                           "[Anchor](skills/agentic-sdlc/references/deliver-change.md#missing)\n")
         errors = lint_inbound(self.repo, self.root)
         self.assertTrue(any("unresolved local link" in error for error in errors))
         self.assertTrue(any("unresolved heading" in error for error in errors))

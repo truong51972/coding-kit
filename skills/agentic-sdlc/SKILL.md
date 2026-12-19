@@ -1,6 +1,6 @@
 ---
 name: agentic-sdlc
-description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, refining backlog, managing Kanban lifecycle, resolving blockers, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC; do not impose Scrum, sprints or estimates.
+description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, proposing, creating or refining backlog items, managing Kanban lifecycle, resolving blockers, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC; do not impose Scrum, sprints or estimates.
 ---
 
 # Agentic SDLC
@@ -23,10 +23,10 @@ Resolve the requested outcome, owning sources, applicable permissions and real p
 
 | Intent | Reference |
 | --- | --- |
-| Backlog, refinement, priority, dependencies | [backlog](references/backlog.md) |
-| Implement / continue (default) | [implementation](references/implementation.md) |
-| Review, triage, plan | [review](references/review.md) |
-| Acceptance, merge, release, verify, close | [delivery](references/delivery.md) |
+| Backlog proposals, creation, decomposition, refinement, priority, dependencies, readiness | [Manage backlog](references/manage-backlog.md) |
+| Implement / continue (default) | [Implement work item](references/implement-work-item.md) |
+| Review, triage, plan | [Review work](references/review-work.md) |
+| Acceptance, merge, release, verify, close | [Deliver change](references/deliver-change.md) |
 
 Resolve tracker and change-review platforms independently from verified project context. Load only applicable mappings: [GitHub](adapters/github.md), [GitLab](adapters/gitlab.md), [Azure DevOps](adapters/azure-devops.md). Other systems require verified project mappings; report unavailable capabilities. Adapters define representation, not authorization. For coordinator claims or events, read [coordinator](references/coordinator.md); standalone work does not require one.
 
