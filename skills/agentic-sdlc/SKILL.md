@@ -1,6 +1,6 @@
 ---
 name: agentic-sdlc
-description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, refining backlog, managing Kanban lifecycle, resolving blockers, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC; do not impose Scrum, sprints or estimates.
+description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, proposing, creating or refining backlog items, managing Kanban lifecycle, resolving blockers, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC; do not impose Scrum, sprints or estimates.
 ---
 
 # Agentic SDLC
@@ -23,7 +23,7 @@ Resolve the requested outcome, owning sources, applicable permissions and real p
 
 | Intent | Reference |
 | --- | --- |
-| Backlog, refinement, priority, dependencies | [backlog](references/backlog.md) |
+| Backlog proposals, creation, decomposition, refinement, priority, dependencies, readiness | [backlog](references/backlog.md) |
 | Implement / continue (default) | [implementation](references/implementation.md) |
 | Review, triage, plan | [review](references/review.md) |
 | Acceptance, merge, release, verify, close | [delivery](references/delivery.md) |
