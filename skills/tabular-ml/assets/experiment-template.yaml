@@ -1,0 +1,35 @@
+decision:
+  unit_key: []
+  cutoff: null
+  horizon: null
+  label_ready: null
+  population: null
+  action_and_capacity: null
+  constraints: []
+evaluation:
+  primary_metric: null
+  direction: null
+  minimum_useful_gain: null
+  guardrails: []
+  split_and_gap: null
+  inner_folds: null
+  outer_folds: null
+  holdout_access_history: []
+experiment:
+  baseline: null
+  hypothesis: null
+  feature_families: {}
+  invalid_combinations: []
+  search_budget: null
+  selection_rule: null
+  calibration: null
+  cost_matrix: null
+  policies: []
+reproduction:
+  data_version: null
+  code_version: null
+  environment: null
+  split_manifest: null
+  seeds: []
+  command: null
+  artifacts: []

@@ -1,6 +1,6 @@
 # Coding Kit
 
-Reusable **Agent Skills** for reliable AI-assisted software delivery, repository knowledge management, and LLM prompt engineering.
+Reusable **Agent Skills** for reliable AI-assisted software delivery, repository knowledge management, tabular machine learning, and LLM prompt engineering.
 
 Coding agents can implement changes quickly, but a new session may lose important project decisions, an assumption may become an apparent fact, and a passing check may be mistaken for verified delivery. Coding Kit addresses these problems with reusable engineering practices and explicit boundaries for context, verification, and authorization.
 
@@ -17,6 +17,7 @@ The goal is not to make agents more autonomous at any cost. It is to make AI-ass
 | [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Agent repository writes can be misattributed or fall back to human credentials. | Use explicitly declared, opt-in GitHub App identity profiles with repository-scoped authentication through GHA. |
 | [`mechanical-enforcement`](skills/mechanical-enforcement/SKILL.md) | Recurring mistakes survive prose rules and waste review effort. | Enforce durable invariants at the owning boundary and use lightweight, cost-aware CI checks for deterministic rules. |
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Prompts mix stable instructions, runtime inputs, schemas, and enforcement. | Separate responsibilities and select task-specific patterns for extraction, RAG, tool agents, routers, evaluators, and coding agents. |
+| [`tabular-ml`](skills/tabular-ml/SKILL.md) | Data leakage and repeated tuning can inflate validation scores and hide costly decisions. | Audit feature availability, compare models on shared splits, evaluate decision thresholds, and verify prediction exports. |
 
 Each skill is self-contained under [`skills/`](skills/) and can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
 

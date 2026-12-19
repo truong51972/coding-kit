@@ -1,0 +1,31 @@
+---
+name: tabular-ml
+description: Build, investigate, optimize, or review supervised ML on tabular data. Use for leakage audits, feature experiments, temporal and grouped validation, model comparison, cost-sensitive thresholds, and reproducible prediction notebooks and reports. Covers binary and multiclass classification and regression.
+---
+
+# Tabular ML
+
+Start from the decision the prediction supports. Read the task, existing pipeline, data dictionary and evaluation contract before proposing changes. Preserve required models, metrics and submission formats. Use the project's tooling. Keep reviews read-only unless asked to implement.
+
+## Choose the smallest useful path
+
+Read only the references needed for the requested work. Combine paths for an end-to-end build.
+
+- **Build** — establish the [decision contract](references/problem-framing.md), [audit and join data](references/data-audit.md), check [information availability](references/leakage-prevention.md), and [design validation](references/validation.md) before exploring labels. Establish a reproducible baseline.
+- **Explore** — turn [EDA](references/exploratory-analysis.md) into falsifiable [feature hypotheses](references/feature-engineering.md). Compare each change on identical observations.
+- **Optimize** — estimate the [experiment budget](references/experiment-management.md), [screen feature combinations](references/feature-search.md) when justified, [compare tuned models](references/model-selection.md), then evaluate [decision policies](references/decision-optimization.md).
+- **Review** — trace one prediction from raw records to action. Inspect joins, availability, split indices, fitted transformations, selection, threshold and export. Use the build and optimization references where evidence is missing. Lead with findings, impact, evidence and the smallest useful correction. Separate verified failures from untested risks.
+- **Deliver** — [explain predictions and errors](references/explainability.md), then [reconcile the notebook, report and export](references/reporting.md). Check the actual deliverables against the requested contract.
+
+## Decision rules
+
+1. Write down the prediction unit, time, target horizon, label delay, generalization population, primary metric and operational constraints. Resolve uncertainties that change validity. State reversible assumptions.
+2. Lock assessment data before target-guided exploration. Fit data-dependent steps inside the appropriate training partition. Track any previous use of evaluation labels.
+3. Compare against a credible baseline under the same splits and decision rules. Distinguish improved ranking, probability quality and realized utility. Report material regressions alongside gains.
+4. Keep selection and assessment separate. Repeat adaptive search inside each outer training partition when estimating the search procedure. Disclose shortcuts and any hypotheses informed by assessment data.
+5. Prefer the simpler viable option when gains are fragile. A valid outcome is to keep the baseline. Explain what evidence would change the decision.
+6. Report what ran, what remains unverified, and where to reproduce the result. Keep private rows and credentials out of shared examples.
+
+## Optional resources
+
+Use [the experiment template](assets/experiment-template.yaml) to record a design and [the comparison header](assets/model-comparison.csv) for paired results. Adapt both to the task. The three CSV helpers use Python 3.10+ and the standard library. Run them from this skill directory or resolve their paths relative to this file. Their references specify input contracts and limitations. Run the synthetic checks with `python3 -m unittest discover -s tests` from this directory.

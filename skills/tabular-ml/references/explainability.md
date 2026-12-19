@@ -1,0 +1,7 @@
+# Explain a decision and inspect failures
+
+Report raw inputs, transformations, excluded features and reasons. Distinguish predictive associations from causes. For correlated inputs compare grouped permutation on validation data with retrained ablations. Permute related columns together, respecting entity or period restrictions where necessary. Report the metric change and variability across repeats.
+
+For a linear logit model reconstruct the intercept plus each transformed value times its fitted coefficient. Include scaling, reference levels, missing indicators, interactions and selected columns. Verify the sum against the decision function, then apply the link and any calibration. Explain contributions in log-odds units. For multiclass compare logits for the chosen and runner-up classes when supported. For nonlinear explanations state background population, output scale and approximation limits. Check additivity where applicable.
+
+Trace examples on both sides of the decision boundary. Show the actual score, cutoff or rank, largest supporting and opposing terms, and any capacity override. Mask private fields. For regression inspect signed and absolute residuals, tails and interval coverage. For classification compare false negatives with true negatives and false positives with true positives by cohort. Report counts, rates and cost concentration. Convert recurrent failures into hypotheses for a new development cycle.
