@@ -2,38 +2,41 @@
 
 Start with the reader's question. A single baseline and one comparison can share a notebook. When hypotheses branch or reruns become expensive, give each research question a stable home. Follow existing project conventions and keep the required submission path intact.
 
-## Example for a multi-stage project
+## Choose the smallest layout that fits
+
+| Scope | Use when | Reader path |
+|---|---|---|
+| Simple | A bounded question and inexpensive rerun | One notebook from decision through validation and limitations |
+| Standard | A submission or a few related experiments | EDA, baseline, experiments, comparison, frozen evaluation. Combine adjacent steps when short |
+| Research | Multiple hypotheses share a baseline, expensive runs or independent branches | Keep the standard reading path and add a registry, reusable code, versioned outputs and links to detailed investigations |
+
+Default to one notebook per question. Split discovery, search or evaluation only when they have distinct inputs, costs or audiences. Keep holdout access explicit. A research project can still deliver one self-contained submission notebook.
 
 ```text
-README.md
 notebooks/
-  00_data_init.ipynb
+  baseline.ipynb
   experiments/
-    compare.ipynb
-    v0/
-      README.md
-      v0.yaml
-      01_prepare.ipynb
-      02_train.ipynb
-      03_eval.ipynb
-    v1/
-      README.md
-      v1.yaml
-      01_experiments.ipynb
-      02_prepare.ipynb
-      03_train.ipynb
-      04_eval.ipynb
-    assessment/
-      evaluate_frozen.ipynb
+    v1_physics/experiment.ipynb
+    v2_errors/01_diagnosis.ipynb
+    v2_errors/02_correction.ipynb
+  compare.ipynb
+  assessment.ipynb
 src/
-runs/<version>/<run_id>/
-reports/
+runs/
+  registry.csv
+  <experiment_id>/<run_id>/
 ```
 
-- The root index links the submission, comparison and research paths. Give each version a descriptive title, prerequisite links and a one-line decision. Explain which branches depend on which baseline. Version order alone cannot express dependencies.
-- Use a version for a change in scientific question or recipe. Seeds, folds and grid points belong to runs. Keep unsuccessful branches discoverable. Combine short stages and omit unused ones.
-- Keep common data definitions and split policy in one place. Each version references one executable recipe or [manifest](../assets/experiment-template.yaml). Existing Python configuration can own this. Avoid maintaining a second copy of parameters in prose.
-- Shared code owns transformations, fitting and scoring. Notebooks explain choices and show evidence. Store run-specific metrics, keyed predictions, fitted objects and provenance separately. Use [cache checks](experiment-management.md) before reuse.
+Use a short index or introductory cell for navigation. Add a per-version README when there are prerequisites or multiple entry points. Reuse project configuration and declare only overrides. Keep shared transformations and scoring in tested code, with the scientific change visible in the notebook.
+
+## Track the decision separately from the run
+
+Use the [registry header](../assets/experiment-registry.csv) for one row per hypothesis. An experiment ID is stable across seeds, folds and grid points. The parent is the investigation that motivated this question. The baseline is the actual comparator. For example, an error audit can motivate a feature change while the original HGB remains the baseline. Never infer either relationship from numbering.
+
+- Before fitting, record the observation, proposed change, expected mechanism, validation protocol, minimum gain and guardrails in the [design](../assets/experiment-template.yaml). Mark retrospective designs explicitly.
+- Save keyed predictions and run metadata under unique run IDs. Connect the [metric table](../assets/model-comparison.csv) to the registry using config_id as the experiment ID or an explicit mapping. Keep one row per run, split, policy and metric. Leave unavailable fields blank.
+- Derive numeric comparisons from saved evidence. Check duplicate IDs, unresolved references and cycles in lineage, missing runs and incompatible splits. Verify row keys before counting paired errors. Keep scientific judgments separate from computed scores. Revisit them when results change.
+- Close with accepted (meets criteria), rejected (fails a criterion), inconclusive (evidence insufficient) or deferred (blocked on specific data or resources). Record the reason, evidence link and next question. Preserve negative results.
 
 ## Version README and notebook flow
 

@@ -16,6 +16,11 @@ evaluation:
   outer_folds: null
   holdout_access_history: []
 experiment:
+  experiment_id: null
+  parent_id: null
+  design_timing: null
+  observed_failure: null
+  proposed_change: null
   baseline: null
   hypothesis: null
   feature_families: {}
