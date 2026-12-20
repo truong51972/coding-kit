@@ -1,6 +1,6 @@
 ---
 name: tabular-ml
-description: Build, investigate, optimize, or review supervised ML on tabular data. Use for leakage audits, feature experiments, distribution shift, error-driven refinement, temporal and grouped validation, model comparison, cost-sensitive thresholds, and reproducible prediction notebooks and reports. Covers binary and multiclass classification and regression.
+description: Build, investigate, optimize, or review supervised ML on tabular data. Use for leakage audits, feature experiments, distribution shift, error-driven refinement, temporal and grouped validation, model comparison, cost-sensitive thresholds, and versioned experiment notebooks, reproducible predictions and reports. Covers binary and multiclass classification and regression.
 ---
 
 # Tabular ML
@@ -12,6 +12,7 @@ Start from the decision the prediction supports. Read the task, existing pipelin
 Read only the references needed for the requested work. Combine paths for an end-to-end build.
 
 - **Build** — establish the [decision contract](references/problem-framing.md), [audit and join data](references/data-audit.md), check [information availability](references/leakage-prevention.md), and [design validation](references/validation.md) before exploring labels. Establish a reproducible baseline.
+- **Organize experiments** — use the [notebook layout and comparison workflow](references/notebook-layout.md) when research branches, notebooks accumulate, or a reader needs to reproduce the decision.
 - **Explore** — turn [EDA](references/exploratory-analysis.md) into falsifiable [feature hypotheses](references/feature-engineering.md). Compare each change on identical observations.
 - **Investigate a plateau or distribution shift** — use [paired error analysis and transfer checks](references/transfer-and-errors.md) when a strong baseline stalls, a correction stage is proposed, or deployment inputs differ.
 - **Optimize** — estimate the [experiment budget](references/experiment-management.md), [screen feature combinations](references/feature-search.md) when justified, [compare tuned models](references/model-selection.md), then evaluate [decision policies](references/decision-optimization.md).
