@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { isAbsolute, dirname, join } from "node:path";
+import { posix, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const source = readFileSync(new URL("../work-item-dispatcher.ts", import.meta.url), "utf8")
-  .replace(/^import .*;\n/gm, "");
+  .replace(/^import .*;\r?\n/gm, "");
 const roots=[];
 after(()=>{for(const root of roots) rmSync(root,{recursive:true,force:true});});
 const op = f => (function* () { return yield f; })();
@@ -26,7 +26,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
-  const root=mkdtempSync(join(tmpdir(),"dispatcher-test-"));
+  const root=mkdtempSync(join(tmpdir(),"dispatcher-test-")).replaceAll("\\","/");
   roots.push(root);
   const registryFile=join(root,"work-item-dispatcher","projects.json");
   const stateFile=(n,repo="test/repo")=>join(root,"work-item-dispatcher","state",...repo.split("/"),n+".json");
@@ -56,7 +56,12 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false, failConfigure = false;
   let readHook = () => {}, threadReadHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false, failPrFeedback = false;
+  const updated=new Map(), priorityOptions=[];
+  const estimates=new Map(), delivery=new Map(), releases=new Map(), assigned=new Set(), linked=new Set();
   const issue = number => ({
+    stateReason:closedIssues.has(number)?"COMPLETED":null,
+    assignees:{totalCount:Number(assigned.has(number))},
+    closedByPullRequestsReferences:{totalCount:Number(linked.has(number))},
     id: "issue" + number, number, state: closedIssues.has(number)?"CLOSED":"OPEN", body: bodies.get(number) ?? "",
     author: { login: authors.get(number) ?? actor.login }, editor: editors.has(number) ? { login: editors.get(number) } : null,
     lastEditedAt: editors.has(number) ? "now" : null, repository: { nameWithOwner: repo },
@@ -64,7 +69,9 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     issueType: types.get(number) ?? null, parent: parents.has(number) ? { id: parents.get(number) } : null,
   });
   const item = number => ({
-    id: "item" + number, isArchived: false, fieldValueByName: { name: statuses.get(number) },
+    id: "item" + number, isArchived: false, fieldValueByName: { name: statuses.get(number), updatedAt: updated.get(number) ?? "2026-01-01T00:00:00Z" },
+    estimate:{number:estimates.get(number)},delivery:{text:delivery.get(number)},
+    priority:{name:priorities.get(number)},release:{text:releases.get(number)},
     content: issue(number),
     project: { id: "board", closed: false },
   });
@@ -161,8 +168,11 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       else if (args[0] === "for-each-ref") value = [...localRefs].join("\n");
       else if (args[0] === "ls-remote") {
         if (failBranchLookup) throw Error("network timeout");
-        value = [...remoteRefs].map(ref => "a".repeat(40) + "\t" + ref).join("\n");
+        value = [...remoteRefs].filter(ref=>args.includes("--tags") ? args.slice(-2).some(pattern=>pattern.endsWith("*")?ref.startsWith(pattern.slice(0,-1)):ref===pattern) : !ref.startsWith("refs/tags/")).map(ref => "a".repeat(40) + "\t" + ref).join("\n");
       }
+    } else if(file==="gha" && args[2]==="issue" && args[3]==="close") {
+      closedIssues.add(Number(args[4]));
+      value="";
     } else if (args[0] === "repo") value = { nameWithOwner: args[2], defaultBranchRef: { name: "main" } };
     else if (args[0] === "api" && args[1] === "user") value = actor;
     else if (args[0] === "api" && args[1] === "graphql") {
@@ -170,7 +180,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       const pageInfo = { hasNextPage: false, endCursor: null };
       const arg = key => args.find(x => x.startsWith(key + "="))?.slice(key.length + 1);
       if (query.includes("projectsV2")) value = { data: { repository: { projectsV2: {
-        pageInfo, nodes: [{ id: "board", closed: false, field: { id: "status", options: [
+        pageInfo, nodes: [{ id: "board", closed: false, rankField:{options:priorityOptions}, field: { id: "status", options: [
           { id: "ready", name: "Ready" }, { id: "progress", name: "In Progress" }, { id: "blocked", name: "Blocked" },
           {id:"backlog",name:"Backlog"}, {id:"review",name:"In Review"},
         ] } }] } } } };
@@ -236,7 +246,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else value = { data: { node: { closed: false, items: {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
-    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);if(issueReadFailures.has(number))throw Error(issueReadFailures.get(number));value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
+    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);if(issueReadFailures.has(number))throw Error(issueReadFailures.get(number));value={number,stateReason:issue(number).stateReason,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
     else if (args[0] === "api" && args.includes("--slurp")) {
       if(failComments || (failPrFeedback && !args.at(-1).startsWith("repos/"+repo+"/issues/"+n+"/comments?"))) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
@@ -248,7 +258,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   };
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
-    URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
+    URL, fileURLToPath:url=>fileURLToPath(url).replaceAll("\\","/"), isAbsolute:posix.isAbsolute, dirname:posix.dirname, join:posix.join, createHash, randomUUID, mkdir, readdir, writeFile, unlink,
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
@@ -263,7 +273,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
+  return {api,updated,priorityOptions,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
@@ -297,7 +307,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,8);
+  assert.equal(s.dispatcher.opts.version,10);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1473,4 +1483,477 @@ test("output formatter preserves partial sync, errors, blockers and help in read
   assert.match(output,/ERROR: Invalid configuration\n  Remove obsolete fields\n  Check configuration/);
   assert.match(output,/SKIPPED: Dependencies changed/);
   assert.match(output,/EVENT: Switched routing profile and resumed/);
+});
+
+function epicFixture(options={}) {
+  const s=setup();
+  s.mockEnv.T3_DISPATCH_EPIC_REPOS=s.repo;
+  s.configs.set("/mock",{enabled:true,epicDispatch:true,...options});
+  s.child=(n,points,key="platform",parent=42)=>{
+    s.setStatus(n,"Backlog");
+    s.parents.set(n,"issue"+parent);
+    s.estimates.set(n,points);
+    s.delivery.set(n,key);
+  };
+  s.child(43,2);
+  s.child(44,3);
+  s.child(45,5);
+  s.setDeps(44,[open("issue43")]);
+  s.setDeps(45,[open("issue44")]);
+  return s;
+}
+
+test("Epic reserves A and B in order, counts one slot and waits for completion before C",async()=>{
+  const s=epicFixture({maxWip:2});
+  s.child(46,2,"other");
+  await s.tick("initial");
+  assert.deepEqual(s.started.map(x=>x.number),[43,46]);
+  assert.deepEqual(s.state(43).group.members.map(m=>m.issueNumber),[43,44]);
+  assert.match(s.started[0].args[3],/issues\/43, .*issues\/44/);
+  assert.equal(s.status(42),"In Progress");
+  assert.equal(s.status(44),"In Progress");
+  assert.equal(s.status(45),"Backlog");
+  await assert.rejects(s.tick("same"),/SKIP/);
+  assert.equal(s.started.length,2);
+  s.closeIssue(43);
+  s.closeIssue(44);
+  s.setDeps(45,[completed("issue44")]);
+  await s.tick("after");
+  assert.equal(s.started[2].number,45);
+});
+
+test("external blockers, missing estimates, active ownership and incompatible groups stay out",async()=>{
+  const s=epicFixture();
+  s.delivery.set(44,"separate");
+  s.child(46,1);
+  s.setDeps(46,[open("external")]);
+  s.child(47,13);
+  s.child(48,undefined);
+  s.child(49,1);
+  s.assigned.add(49);
+  s.child(50,2);
+  s.linked.add(50);
+  const invalid=await s.tick("blocked");
+  assert.equal(s.started.length,0);
+  assert.equal(invalid.filter(i=>i.error?.includes("Refine Estimate")).length,2);
+  for(const n of [47,48]) {
+    s.estimates.set(n,3);
+    s.setDeps(n,[open("external")]);
+  }
+  await s.tick("refined");
+  assert.deepEqual(s.state(43).group.members.map(m=>m.issueNumber),[43]);
+  assert.equal(s.started.length,1);
+});
+
+test("host delegation, parent gates and membership changes constrain Epic scope",async()=>{
+  const s=epicFixture();
+  delete s.mockEnv.T3_DISPATCH_EPIC_REPOS;
+  await s.tick("no-host");
+  assert.equal(s.started.length,0);
+  s.mockEnv.T3_DISPATCH_EPIC_REPOS=s.repo;
+  s.setDeps(42,[open("other")]);
+  await assert.rejects(s.tick("blocked"),/SKIP/);
+  assert.equal(s.status(42),"Ready");
+  s.setDeps(42,[completed("other")]);
+  await s.tick("go");
+  s.child(46,3);
+  await s.tick("changed");
+  assert.equal(s.status(46),"Backlog");
+  assert.equal(s.started.length,1);
+});
+
+test("group reservations survive lost start and recover exactly one thread",async()=>{
+  const s=epicFixture();
+  s.loseStart();
+  await s.tick("first");
+  assert.equal(s.state(43).phase,"launch-pending");
+  await s.tick("second");
+  await assert.rejects(s.tick("third"),/SKIP/);
+  assert.equal(s.state(43).phase,"linked");
+  assert.equal(s.status(42),"In Progress");
+  assert.equal(s.started.length,1);
+});
+
+test("partial claim retains all reservations without launching",async()=>{
+  const s=epicFixture();
+  s.onItemRead(n=>{if(n===43 && s.status(n)==="In Progress")s.setStatus(44,"Blocked");});
+  await s.tick("partial");
+  assert.equal(s.started.length,0);
+  assert.equal(s.state(43).group.members.length,2);
+  await s.tick("retry");
+  assert.equal(s.started.length,0);
+});
+
+test("Epic completion requires separate authority and every child completed",async()=>{
+  const s=epicFixture();
+  await s.tick("first");
+  for(const n of [43,44,45])s.closeIssue(n);
+  await s.tick("no-close");
+  assert.ok(!s.commands.some(c=>c.file==="gha"));
+  s.mockEnv.T3_DISPATCH_COMPLETE_EPICS=s.repo;
+  await s.tick("close");
+  assert.equal(s.commands.filter(c=>c.file==="gha").length,1);
+});
+
+test("review WIP and implementation slots count groups independently",async()=>{
+  const s=epicFixture({maxWip:1,maxReviewWip:2});
+  s.child(46,3,"other");
+  await s.tick("first");
+  s.setStatus(43,"In Review");
+  s.setStatus(44,"In Review");
+  await s.tick("second");
+  assert.equal(s.started.length,2);
+  s.setStatus(46,"In Review");
+  s.setStatus(70,"Ready");
+  await assert.rejects(s.tick("full"),/WIP capacity exhausted/);
+  assert.equal(s.status(70),"Ready");
+});
+
+test("secondary issue feedback reaches the one thread once",async()=>{
+  const s=epicFixture();
+  await s.tick("initial");
+  s.addComment(55,10101,"User",44);
+  await s.tick("feedback");
+  assert.match(JSON.stringify(s.sent),/issues\/44#issuecomment-55/);
+  await assert.rejects(s.tick("idle"),/SKIP/);
+  assert.equal(s.sent.length,1);
+});
+
+test("dependency cycle does not prevent independent work",async()=>{
+  const s=epicFixture();
+  s.setDeps(43,[open("issue44")]);
+  s.child(46,1);
+  const result=await s.tick("cycle");
+  assert.ok(result.some(r=>r.error==="Cyclic issue dependencies"));
+  assert.deepEqual(s.started.map(i=>i.number),[46]);
+});
+
+function releaseFixture() {
+  const s=setup();
+  s.mockEnv.T3_DISPATCH_RELEASE_REPOS=s.repo;
+  s.mockEnv.T3_DISPATCH_EPIC_REPOS=s.repo;
+  s.configs.set("/mock",{enabled:true,epicDispatch:true});
+  s.releases.set(42,"v1.0.1");
+  return s;
+}
+
+test("release task keeps the same thread across RC fixes and never closes as an Epic",async()=>{
+  const s=releaseFixture();
+  s.mockEnv.T3_DISPATCH_COMPLETE_EPICS=s.repo;
+  await s.tick("rc1");
+  const prompt=s.started[0].args[3];
+  assert.match(prompt,/v1\.0\.1-rc\.1/);
+  assert.match(prompt,/explicit owner approval/);
+  assert.doesNotMatch(prompt,/PR watcher/);
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.1");
+  s.setStatus(42,"Blocked");
+  s.setStatus(43,"Ready");
+  s.parents.set(43,"issue42");
+  s.estimates.set(43,3);
+  s.setDeps(42,[open("issue43")]);
+  await s.tick("bug");
+  assert.equal(s.started[1].number,43);
+  assert.equal(s.status(42),"Blocked");
+  s.closeIssue(43);
+  s.setDeps(42,[completed("issue43")]);
+  await s.tick("rc2");
+  assert.equal(s.sent[0].id,"thread1");
+  assert.match(JSON.stringify(s.sent),/v1\.0\.1-rc\.2/);
+  assert.equal(s.started.length,2);
+  s.setStatus(42,"In Review");
+  await assert.rejects(s.tick("approval"),/SKIP/);
+  assert.ok(!s.commands.some(c=>c.file==="gha"));
+});
+
+test("invalid, duplicate and already published versions never launch",async()=>{
+  for(const mode of ["invalid","duplicate","published"]) {
+    const s=releaseFixture();
+    if(mode==="invalid")s.releases.set(42,"v1.2.3-rc.1");
+    if(mode==="duplicate"){s.setStatus(43,"Ready");s.releases.set(43,"v1.0.1");}
+    if(mode==="published")s.remoteRefs.add("refs/tags/v1.0.1");
+    try {await s.tick(mode);} catch(e) {assert.match(e.message,/SKIP/);}
+    assert.equal(s.started.length,0,mode);
+    assert.equal(s.status(42),"Ready");
+  }
+});
+
+test("numeric RC ordering and changed target version fail closed on resume",async()=>{
+  const s=releaseFixture();
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.10");
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.2");
+  await s.tick("existing");
+  assert.match(s.started[0].args[3],/rc\.11/);
+  s.releases.set(42,"v2.0.0");
+  s.setStatus(42,"Ready");
+  await s.tick("changed");
+  assert.equal(s.sent.length,0);
+  assert.equal(s.started.length,1);
+});
+
+test("scope stays frozen while a Ready Epic waits on its prerequisite",async()=>{
+  const s=epicFixture();
+  s.setDeps(42,[open("upstream")]);
+  await assert.rejects(s.tick("wait"),/SKIP/);
+  s.child(46,1);
+  s.setDeps(42,[completed("upstream")]);
+  const result=await s.tick("changed");
+  assert.match(result[0].error,/scope/);
+  assert.equal(s.started.length,0);
+});
+
+test("oversized Ready work and cyclic Epic parents cannot launch",async()=>{
+  const s=epicFixture();
+  s.setStatus(47,"Ready");
+  s.estimates.set(47,13);
+  s.setStatus(50,"Ready");
+  s.child(51,2,"other",50);
+  s.setDeps(42,[open("issue50")]);
+  s.setDeps(50,[open("issue42")]);
+  const result=await s.tick("loop");
+  assert.ok(result.some(r=>r.error==="Cyclic Epic dependencies"));
+  assert.equal(s.started.length,0);
+});
+
+test("sibling changes preserve active group feedback and independent member cursors",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.child(46,2);
+  s.addComment(102,10101,"User",44);
+  await s.tick("later");
+  s.addComment(101,10101,"User",43);
+  await s.tick("earlier");
+  assert.equal(s.sent.length,2);
+  assert.equal(s.started.length,1);
+  assert.match(JSON.stringify(s.sent[1]),/issues\/43#issuecomment-101/);
+});
+
+test("a blocked secondary member resumes the same group within its existing WIP slot",async()=>{
+  const s=epicFixture({maxWip:1});
+  await s.tick("launch");
+  s.setStatus(44,"Blocked");
+  s.setDeps(44,[open("issue43"),open("external")]);
+  await assert.rejects(s.tick("wait"),/SKIP/);
+  s.setDeps(44,[open("issue43"),completed("external")]);
+  await s.tick("resume");
+  assert.equal(s.status(44),"In Progress");
+  assert.equal(s.sent.length,1);
+  assert.equal(s.started.length,1);
+});
+
+test("settled group redispatch restores every member in one replacement brief",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.threads.get("thread1").settled=true;
+  s.setStatus(43,"Ready");
+  s.setStatus(44,"Ready");
+  await s.tick("replace");
+  assert.equal(s.status(44),"In Progress");
+  assert.match(s.started[1].args[3],/issues\/43, .*issues\/44/);
+  assert.equal(s.state(43).threadId,"thread2");
+});
+
+test("staggered completion retains routing and recovers pending delivery before cleanup",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.closeIssue(43);
+  s.addComment(55,10101,"User",44);
+  s.loseSend(false);
+  await s.tick("feedback");
+  assert.ok(s.state(43).pendingDelivery);
+  s.closeIssue(44);
+  await s.tick("recover");
+  assert.equal(s.state(43).memberCursors[44],55);
+  await s.tick("cleanup");
+  assert.equal(s.state(43),undefined);
+});
+
+test("activation retries tolerate assignment and draft PRs",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.setStatus(42,"Ready");
+  s.assigned.add(43);
+  s.linked.add(44);
+  await s.tick("retry").catch(e=>assert.match(e.message,/SKIP/));
+  assert.equal(s.status(42),"In Progress");
+});
+
+test("release metadata is inert outside delegated repositories",async()=>{
+  const s=setup();
+  s.releases.set(42,"v1.0.1");
+  await s.tick("plain");
+  assert.equal(s.started.length,1);
+  assert.equal(s.state(42).releaseVersion,undefined);
+  assert.ok(!s.commands.some(c=>JSON.stringify(c.args).includes("Release version")));
+});
+
+test("published targets consume no slot, whitespace is normalized, malformed versions are reported",async()=>{
+  const s=releaseFixture();
+  s.configs.set("/mock",{enabled:true,maxWip:1});
+  s.releases.set(42," v1.0.1 ");
+  s.remoteRefs.add("refs/tags/v1.0.1");
+  s.setStatus(43,"Ready");
+  s.releases.set(43,"bad");
+  s.setStatus(44,"Ready");
+  s.releases.set(44," v1.0.2 ");
+  const out=await s.tick("tags");
+  assert.ok(out.some(x=>x.skipped?.includes("Stable release")));
+  assert.ok(out.some(x=>x.error?.includes("Invalid release version")));
+  assert.equal(s.state(44).releaseVersion,"v1.0.2");
+  assert.doesNotMatch(s.started[0].args[3],/Delivery group/);
+});
+
+test("release fixes require trusted sources and later siblings preserve feedback",async()=>{
+  const s=releaseFixture();
+  await s.tick("release");
+  s.setStatus(42,"Blocked");
+  for (const n of [43,44]) {
+    s.setStatus(n,"Ready");
+    s.parents.set(n,"issue42");
+    s.estimates.set(n,2);
+    s.setDeps(42,[43,44].filter(v=>v<=n).map(v=>open("issue"+v)));
+    if(n===44){
+      s.setAuthor(n,"untrusted");
+      s.addComment(65,10101,"User",43);
+    }
+    await s.tick("fix"+n);
+  }
+  assert.equal(s.sent[0].id,"thread2");
+  assert.equal(s.started.length,2);
+  s.setAuthor(44,"fixture-owner");
+  await s.tick("approved");
+  assert.equal(s.started.length,3);
+});
+
+test("configured RC budget pauses further automatic attempts",async()=>{
+  const s=releaseFixture();
+  s.configs.set("/mock",{enabled:true,maxReleaseCandidates:2});
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.2");
+  assert.match((await s.tick("limit"))[0].skipped,/candidate limit/);
+  assert.equal(s.started.length,0);
+});
+
+test("Ready reselection approves new siblings without invalidating prior claims",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.child(46,1);
+  s.setStatus(42,"Ready");
+  s.updated.set(42,"2026-01-02T00:00:00Z");
+  s.addComment(89,10101,"User",44);
+  await s.tick("select");
+  assert.deepEqual(s.started.map(t=>t.number),[43,46]);
+  assert.equal(s.sent[0].id,"thread1");
+});
+
+test("changed Backlog body needs a fresh selection before launch",async()=>{
+  const s=epicFixture();
+  s.setDeps(42,[open("wait")]);
+  await assert.rejects(s.tick("select"),/SKIP/);
+  s.setBody(43,"different acceptance");
+  s.setDeps(42,[completed("wait")]);
+  assert.match((await s.tick("changed"))[0].error,/scope/);
+  assert.equal(s.started.length,0);
+  s.updated.set(42,"2026-03-01T00:00:00Z");
+  await s.tick("approved");
+  assert.equal(s.started.length,1);
+});
+
+test("a P0 standalone outranks an unrelated P3 chain, a P0 dependent promotes it",async()=>{
+  for (const urgent of [false,true]) {
+    const s=epicFixture({maxWip:1});
+    s.priorities.set(42,"P3");
+    s.priorities.set(43,"P3");
+    s.priorities.set(45,urgent?"P0":"P3");
+    s.setStatus(55,"Ready");
+    s.priorities.set(55,urgent?"P1":"P0");
+    await s.tick("rank");
+    assert.equal(s.started[0].number,urgent?43:55);
+  }
+});
+
+test("board priority option order wins inside an Epic and equal ranks share slots",async()=>{
+  const s=epicFixture({maxWip:2});
+  s.priorityOptions.push({name:"High"},{name:"Low"});
+  s.priorities.set(42,"Low");
+  s.child(46,5);
+  s.child(47,5);
+  s.priorities.set(46,"High");
+  s.priorities.set(47,"High");
+  s.setStatus(50,"Ready");
+  s.child(51,2,"other",50);
+  s.priorities.set(50,"High");
+  await s.tick("high");
+  assert.deepEqual(s.started.map(i=>i.number),[46,51]);
+});
+
+test("lower point cap splits dependency groups and zero review limit shares WIP",async()=>{
+  const s=epicFixture({maxStoryPoints:3,maxWip:1,maxReviewWip:0});
+  s.estimates.set(45,2);
+  await s.tick("small");
+  assert.equal(s.state(43).group.members.length,1);
+  s.setStatus(43,"In Review");
+  s.setStatus(60,"Ready");
+  await assert.rejects(s.tick("shared"),/WIP capacity/);
+});
+
+test("empty typed Epics, oversized tasks and canceled blockers report actionable reasons",async()=>{
+  const s=epicFixture();
+  s.setStatus(50,"Ready");
+  s.types.set(50,{name:"Epic"});
+  s.setStatus(51,"Ready");
+  s.estimates.set(51,13);
+  s.setDeps(43,[{id:"other",state:"CLOSED",stateReason:"NOT_PLANNED"}]);
+  const rows=await s.tick("diagnostics");
+  for(const reason of ["empty Epic","Estimate","Canceled prerequisite"])
+    assert.ok(rows.some(row=>row.error?.includes(reason)));
+  assert.equal(s.started.length,0);
+});
+
+test("custom board names and project scale are validated and used",async()=>{
+  const s=epicFixture({storyPointScale:[2,3,4,5],board:{
+    estimateField:"Points",deliveryGroupField:"Ship together",releaseVersionField:"RC target"}});
+  s.mockEnv.T3_DISPATCH_RELEASE_REPOS=s.repo;
+  s.estimates.set(43,4);
+  await s.tick("custom");
+  const queries=JSON.stringify(s.commands);
+  for(const name of ["Points","Ship together","RC target"])assert.ok(queries.includes(name));
+  assert.equal(s.state(43).group.members.length,2);
+  for(const scale of [[],[0],[1,1],[9]])assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,storyPointScale:scale}));
+});
+
+test("closed group recovers an unacknowledged replacement before checking quiescence",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.threads.get("thread1").settled=true;
+  s.setStatus(43,"Ready");
+  s.loseStart();
+  await s.tick("lost");
+  assert.ok(s.state(43).replacement);
+  s.closeIssue(43);
+  s.closeIssue(44);
+  s.threads.get("thread2").status="running";
+  await s.tick("recover");
+  assert.equal(s.state(43).threadId,"thread2");
+  await assert.rejects(s.tick("busy"),/SKIP/);
+  assert.ok(s.state(43));
+});
+
+test("invalid group release metadata fails closed",async()=>{
+  const s=epicFixture();
+  await s.tick("claim");
+  const state=s.state(43);
+  state.group.releaseVersion="1.0.0";
+  s.setState(43,state);
+  await assert.rejects(s.api.readState(s.repo,43),/Invalid group reservation/);
+});
+
+test("changing an active estimate blocks reselection and dispatch of new siblings",async()=>{
+  const s=epicFixture();
+  await s.tick("first");
+  s.child(46,1);
+  s.estimates.set(44,1);
+  s.setStatus(42,"Ready");
+  s.updated.set(42,"2026-02-01T00:00:00Z");
+  const rows=await s.tick("change");
+  assert.ok(rows.some(r=>r.error==="mapping-recovery-required"));
+  assert.equal(s.started.length,1);
 });

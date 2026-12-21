@@ -1,6 +1,6 @@
 # T3 work-item dispatcher
 
-Dispatch GitHub Project work to native T3 conversations, route human feedback, and recover from explicit quota exhaustion. GitHub owns work status; T3 owns execution. The dispatcher does not merge, deploy or close issues.
+Dispatch GitHub Project work to native T3 conversations, route human feedback, and recover from explicit quota exhaustion. GitHub owns work status; T3 owns execution. The dispatcher never merges or deploys. Only explicitly delegated Epic completion can close a parent issue.
 
 ## Setup and operation
 
@@ -58,7 +58,26 @@ flowchart TD
 | Quota exhaustion | Switch to next untried native profile; pause when exhausted |
 | Settled | No automatic wake; Ready explicitly requests redispatch |
 
-New launches use deterministic `soren/issue-<number>` branches and native project model defaults. Branch conflicts and ambiguous acknowledgements fail closed. WIP counts In Progress/In Review plus uncertain launch reservations; Backlog is not dispatched.
+New launches use deterministic `soren/issue-<number>` branches and native project model defaults. Branch conflicts and ambiguous acknowledgements fail closed. By default WIP counts In Progress, In Review and uncertain launches together. Backlog stays excluded unless Epic dispatch is delegated.
+
+### Epic dispatch
+
+Install the matching agentic-sdlc skill with grouped delivery support first. On the host, set `T3_DISPATCH_EPIC_REPOS` to a comma-separated list of trusted owner/repo names. Restrict board editing to trusted planners. In that repository enable `"epicDispatch": true`. The optional integer settings are `targetStoryPoints` (5), `maxStoryPoints` (8), `maxWip` (3) and `maxReviewWip` (5). Each group occupies one slot per active stage. The review limit stops new launches when full. Set `maxReviewWip` to 0 to share the implementation limit. A lower maximum also caps the default point target.
+
+- Put a top-level parent and all direct leaf children on the same Project. Tag empty parents with the native Epic issue type so they wait for refinement. Use numeric `Estimate` values 1, 2, 3, 5 or 8 by default. Set `storyPointScale` to a list of distinct integers from 1 through 8 for another scale. Refine 13-point or unknown work. Set the optional text field `Delivery group` to the same nonempty value only for tasks that can ship together, including every internal prerequisite. Leave it blank for standalone changes or use different values for a merge or deployment boundary. Track deployment gates with their own completion items.
+- Move the parent to Ready after verifying its children. Ready selects the current scope. With parent prerequisites completed, unassigned Backlog or Ready children without linked open PRs can launch. The first successful launch activates the parent. All open children need valid estimates before selection. Changes to membership, titles, bodies, estimates or grouping pause new launches until a planner reviews and reselects Ready. If already Ready, move through Backlog first. Unchanged running groups retain their threads. Resolve changes to claimed members before resuming them.
+- The board's single-select option order ranks new work, highest first. Use P0, P1 and so on when option order is unavailable. Children inherit missing priorities from their parent and prerequisites inherit higher priorities within the eligible sibling graph. Equal ranks interleave groups across Epics within the tick.
+- Configure distinct field names with `board.priorityField`, `board.estimateField`, `board.deliveryGroupField` and `board.releaseVersionField` if defaults clash with existing fields.
+- One reservation under the first member owns the whole group. Partial claims and ambiguous launches retain it for operator reconciliation. Inspect all members, the branch, PR and thread before repair. Ready on any open member requests a retry of the whole intact group. Use native external dependencies for Blocked. All blockers outside the group must complete before automatic resume. Staggered closure keeps the mapping until every member completes and the thread is quiet.
+- Only for projects where successful completion of every child satisfies the entire Epic contract, set `T3_DISPATCH_COMPLETE_EPICS` on the host to the allowed repositories. This additionally delegates closing those parents through the configured GHA profile. Use Project closed-item automation for Done. Otherwise the owner closes the Epic after acceptance.
+
+### Release tasks
+
+Use a Project text field named `Release version` for an owner-selected stable target such as `v1.0.1`. Set `T3_DISPATCH_RELEASE_REPOS` on the host to the approved comma-separated repositories. Keep one open top-level task per version. Include the previous revision, approved scope and acceptance criteria. Move it to Ready to start. Only allowlisted repositories interpret this field. Reserve it exclusively for release tasks there. Use stable targets `vX.Y.Z` and positive candidate numbers `vX.Y.Z-rc.N`. The optional `maxReleaseCandidates` pauses automatic dispatch at the configured candidate number until owner review. Zero (default) leaves retry limits to project procedures. An existing agent still needs project-side controls for tag creation.
+
+The dispatcher inspects remote stable and RC tags and opens a release coordination thread using the same reservation and recovery mechanisms. The agent reconciles existing attempts before using the next available RC number. The consuming project must supply authorized build, isolated deployment, test and artifact promotion procedures. This workflow does not create infrastructure or grant permission to publish.
+
+For blocking defects, use native Blocked by links and set the release task to Blocked. With Epic dispatch enabled, put authorized fixes on the same board as direct children, set their estimates, and mark them Ready. The fix must block this release and its author and latest editor must be trusted property sources. Keep agent identities outside this allowlist unless explicitly delegated. Have a trusted planner file approved fixes when the reporter is untrusted. After successful closure the existing release thread resumes with fresh tag information. Keep completed blocker links. Use In Review to await explicit approval of the exact candidate and digests. Never change the version of a running task.
 
 ### Quota routing
 
@@ -95,6 +114,8 @@ t3 workflow start work-item-dispatcher --input '{}' --key "$(date +%s%N)"
 t3 thread list --project "$PWD" --json
 t3 thread show THREAD_ID --messages 50 --json
 ```
+
+For a partial claim, pause dispatch for the repository and back up the first member's mapping. Compare `group.members`, their original statuses and the reservation title with current board history, native threads, branches and PRs. If a matching thread exists, preserve the reservation and let recovery adopt the verified thread. If the operator proves no launch occurred and no other work owns the members, restore only statuses changed by this attempt, archive the unclaimed reservation outside the state directory, then re-enable dispatch. Keep ambiguous reservations for investigation. Never clear a pending send without checking the transcript for its event ID.
 
 Inspect the journal and persistent state for configuration, branch conflicts, or uncertain launch/delivery. The final workflow result and `dispatch-plan` use readable multiline text, including available WIP slots, tracked versus fresh eligible items, and blocking reasons. Internal durable step data remains structured. Redispatch guards report blocking reasons; a missing or inaccessible issue is deferred and its mapping retained until closure or deletion is independently verified. Never infer deletion from a 404 alone. Reconcile against GitHub and native T3 before manual repairs. Pending input, archived/settled/snoozed threads and unknown background work block sends; verified native PR monitors do not block explicit feedback. Closed items are cleaned only after verified closure and quiescence.
 
