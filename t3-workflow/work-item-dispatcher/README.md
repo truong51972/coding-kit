@@ -69,6 +69,14 @@ Install the matching agentic-sdlc skill with grouped delivery support first. On 
 - One reservation under the first member owns the whole group. Partial claims and ambiguous launches retain it for operator reconciliation. Inspect all members, the branch, PR and thread before repair. Do not independently redispatch a secondary member.
 - Only for projects where successful completion of every child satisfies the entire Epic contract, set `T3_DISPATCH_COMPLETE_EPICS` on the host to the allowed repositories. This additionally delegates closing those parents through the configured GHA profile. Use Project closed-item automation for Done. Otherwise the owner closes the Epic after acceptance.
 
+### Release tasks
+
+Use a Project text field named `Release version` for an owner-selected stable target such as `v1.0.1`. Set `T3_DISPATCH_RELEASE_REPOS` on the host to the approved comma-separated repositories. Keep one open top-level task per version. Include the previous revision, approved scope and acceptance criteria. Move it to Ready to start. A task with a release value is excluded from ordinary implementation and Epic closure.
+
+The dispatcher inspects remote stable and RC tags and opens a release coordination thread using the same reservation and recovery mechanisms. The agent reconciles existing attempts before using the next available RC number. The consuming project must supply authorized build, isolated deployment, test and artifact promotion procedures. This workflow does not create infrastructure or grant permission to publish.
+
+For blocking defects, use native Blocked by links and set the release task to Blocked. With Epic dispatch enabled, put authorized fixes on the same board as direct children, set their estimates, and mark them Ready. Only those Ready children that also block this release are selected. After successful closure the existing release thread resumes with fresh tag information. Keep completed blocker links. Use In Review to await explicit approval of the exact candidate and digests. Never change the version of a running task.
+
 ### Quota routing
 
 Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional. Codex uses `reasoningEffort`, OpenCode uses `variant` and expands unqualified model slugs to `opencode/<model>`. Verify actual model slugs and options on your host. Only explicit quota exhaustion triggers routing; no quota polling, threshold or task-level routing. A persisted chain prevents repeated model attempts and blind retries.

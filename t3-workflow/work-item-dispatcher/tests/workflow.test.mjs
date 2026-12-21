@@ -167,7 +167,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       else if (args[0] === "for-each-ref") value = [...localRefs].join("\n");
       else if (args[0] === "ls-remote") {
         if (failBranchLookup) throw Error("network timeout");
-        value = [...remoteRefs].map(ref => "a".repeat(40) + "\t" + ref).join("\n");
+        value = [...remoteRefs].filter(ref=>args.includes("--tags")===ref.startsWith("refs/tags/")).map(ref => "a".repeat(40) + "\t" + ref).join("\n");
       }
     } else if(file==="gha" && args[2]==="issue" && args[3]==="close") {
       closedIssues.add(Number(args[4]));
@@ -1618,4 +1618,67 @@ test("dependency cycle does not prevent independent work",async()=>{
   const result=await s.tick("cycle");
   assert.ok(result.some(r=>r.error==="Cyclic issue dependencies"));
   assert.deepEqual(s.started.map(i=>i.number),[46]);
+});
+
+function releaseFixture() {
+  const s=setup();
+  s.mockEnv.T3_DISPATCH_RELEASE_REPOS=s.repo;
+  s.mockEnv.T3_DISPATCH_EPIC_REPOS=s.repo;
+  s.configs.set("/mock",{enabled:true,epicDispatch:true});
+  s.releases.set(42,"v1.0.1");
+  return s;
+}
+
+test("release task keeps the same thread across RC fixes and never closes as an Epic",async()=>{
+  const s=releaseFixture();
+  s.mockEnv.T3_DISPATCH_COMPLETE_EPICS=s.repo;
+  await s.tick("rc1");
+  const prompt=s.started[0].args[3];
+  assert.match(prompt,/v1\.0\.1-rc\.1/);
+  assert.match(prompt,/explicit owner approval/);
+  assert.doesNotMatch(prompt,/PR watcher/);
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.1");
+  s.setStatus(42,"Blocked");
+  s.setStatus(43,"Ready");
+  s.parents.set(43,"issue42");
+  s.estimates.set(43,3);
+  s.setDeps(42,[open("issue43")]);
+  await s.tick("bug");
+  assert.equal(s.started[1].number,43);
+  assert.equal(s.status(42),"Blocked");
+  s.closeIssue(43);
+  s.setDeps(42,[completed("issue43")]);
+  await s.tick("rc2");
+  assert.equal(s.sent[0].id,"thread1");
+  assert.match(JSON.stringify(s.sent),/v1\.0\.1-rc\.2/);
+  assert.equal(s.started.length,2);
+  s.setStatus(42,"In Review");
+  await assert.rejects(s.tick("approval"),/SKIP/);
+  assert.ok(!s.commands.some(c=>c.file==="gha"));
+});
+
+test("invalid, undelegated, duplicate and already published versions never launch",async()=>{
+  for(const mode of ["invalid","undelegated","duplicate","published"]) {
+    const s=releaseFixture();
+    if(mode==="invalid")s.releases.set(42,"v1.2.3-rc.1");
+    if(mode==="undelegated")delete s.mockEnv.T3_DISPATCH_RELEASE_REPOS;
+    if(mode==="duplicate"){s.setStatus(43,"Ready");s.releases.set(43,"v1.0.1");}
+    if(mode==="published")s.remoteRefs.add("refs/tags/v1.0.1");
+    try {await s.tick(mode);} catch(e) {assert.match(e.message,/SKIP/);}
+    assert.equal(s.started.length,0,mode);
+    assert.equal(s.status(42),"Ready");
+  }
+});
+
+test("numeric RC ordering and changed target version fail closed on resume",async()=>{
+  const s=releaseFixture();
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.10");
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.2");
+  await s.tick("existing");
+  assert.match(s.started[0].args[3],/rc\.11/);
+  s.releases.set(42,"v2.0.0");
+  s.setStatus(42,"Ready");
+  await s.tick("changed");
+  assert.equal(s.sent.length,0);
+  assert.equal(s.started.length,1);
 });
