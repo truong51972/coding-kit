@@ -7,7 +7,7 @@ Propose reuse or refinement before creating a duplicate. Keep proposals read-onl
 If a missing business decision changes the outcome, ask the owner before writing
 the affected item. Continue independent work.
 
-## Choose the smallest useful item
+## Define the outcome before splitting work
 
 - **Feature** — Start here for a new capability. A short user story can express who needs what and why. A small feature can go straight to one change request.
 - **Task** — Track a distinct, independently verifiable deliverable. Link its parent when applicable and state only the outcome and constraints specific to this task.
@@ -16,9 +16,24 @@ the affected item. Continue independent work.
 
 Split only when parts need independent delivery or acceptance. Keep technical
 steps such as adding an endpoint, wiring a view and testing it in the agent's
-execution plan. Apply one item per change request to implementation items.
+execution plan. Independently tracked outcomes may share a change request under the [grouping rules](coordinator.md#grouping-work).
 Keep release and post-merge verification separate. Record only real prerequisites
 as dependencies. Prioritize by impact and urgency using the project's enabled options.
+
+## Estimate implementation work when enabled
+
+Estimate each task or bug during refinement. Compare with delivered work of similar scope, accounting for uncertainty, affected boundaries, regression risk and verification. Use the project's scale or these relative anchors when adopting points.
+
+| Points | Typical scope |
+| --- | --- |
+| 1 | Known local correction with a direct check |
+| 2 | Local rule and regression coverage |
+| 3 | Interaction between components with a failure path |
+| 5 | One end-to-end capability with integration checks |
+| 8 | Complex but bounded change with substantial validation |
+| 13 | Refine before dispatch. Resolve uncertainty or split independently testable outcomes. |
+
+Record the estimate in the mapped field and verify it. Flag missing estimates for refinement. Never treat unknown cost as zero. Keep technical steps inside the task, even when its estimate is small. Reassess estimates against completed changes without converting points to hours.
 
 ## Check before writing
 
@@ -53,4 +68,4 @@ Resolve conflicts affecting execution prerequisites before implementing. Trackin
 
 ## Readiness
 
-Verify item creation, intended planning-view membership and metadata separately. Keep new items in Backlog. Only approve Ready when authorized and scope, criteria, prerequisites, required metadata and project readiness policy are satisfied. Creation/refinement never authorizes dispatch; ownership and capacity are checked at execution.
+Verify item creation, intended planning-view membership and metadata separately. Keep new items in Backlog. For an Epic, Ready selects its approved scope and can precede dependency completion under [Epic dispatch](coordinator.md#epic-dispatch). For individual work, only approve Ready when authorized and scope, criteria, prerequisites, required metadata and project readiness policy are satisfied. Creation/refinement never authorizes dispatch; ownership and capacity are checked at execution.
