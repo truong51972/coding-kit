@@ -5,12 +5,12 @@ import { tmpdir } from "node:os";
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import vm from "node:vm";
-import { isAbsolute, dirname, join } from "node:path";
+import { posix, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createHash, randomUUID } from "node:crypto";
 
 const source = readFileSync(new URL("../work-item-dispatcher.ts", import.meta.url), "utf8")
-  .replace(/^import .*;\n/gm, "");
+  .replace(/^import .*;\r?\n/gm, "");
 const roots=[];
 after(()=>{for(const root of roots) rmSync(root,{recursive:true,force:true});});
 const op = f => (function* () { return yield f; })();
@@ -26,7 +26,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
   const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
-  const root=mkdtempSync(join(tmpdir(),"dispatcher-test-"));
+  const root=mkdtempSync(join(tmpdir(),"dispatcher-test-")).replaceAll("\\","/");
   roots.push(root);
   const registryFile=join(root,"work-item-dispatcher","projects.json");
   const stateFile=(n,repo="test/repo")=>join(root,"work-item-dispatcher","state",...repo.split("/"),n+".json");
@@ -56,6 +56,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false, failConfigure = false;
   let readHook = () => {}, threadReadHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false, failPrFeedback = false;
+  const updated=new Map(), priorityOptions=[];
   const estimates=new Map(), delivery=new Map(), releases=new Map(), assigned=new Set(), linked=new Set();
   const issue = number => ({
     stateReason:closedIssues.has(number)?"COMPLETED":null,
@@ -68,7 +69,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     issueType: types.get(number) ?? null, parent: parents.has(number) ? { id: parents.get(number) } : null,
   });
   const item = number => ({
-    id: "item" + number, isArchived: false, fieldValueByName: { name: statuses.get(number) },
+    id: "item" + number, isArchived: false, fieldValueByName: { name: statuses.get(number), updatedAt: updated.get(number) ?? "2026-01-01T00:00:00Z" },
     estimate:{number:estimates.get(number)},delivery:{text:delivery.get(number)},
     priority:{name:priorities.get(number)},release:{text:releases.get(number)},
     content: issue(number),
@@ -179,7 +180,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       const pageInfo = { hasNextPage: false, endCursor: null };
       const arg = key => args.find(x => x.startsWith(key + "="))?.slice(key.length + 1);
       if (query.includes("projectsV2")) value = { data: { repository: { projectsV2: {
-        pageInfo, nodes: [{ id: "board", closed: false, field: { id: "status", options: [
+        pageInfo, nodes: [{ id: "board", closed: false, rankField:{options:priorityOptions}, field: { id: "status", options: [
           { id: "ready", name: "Ready" }, { id: "progress", name: "In Progress" }, { id: "blocked", name: "Blocked" },
           {id:"backlog",name:"Backlog"}, {id:"review",name:"In Review"},
         ] } }] } } } };
@@ -257,7 +258,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   };
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
-    URL, fileURLToPath, isAbsolute, dirname, join, createHash, randomUUID, mkdir, readdir, writeFile, unlink,
+    URL, fileURLToPath:url=>fileURLToPath(url).replaceAll("\\","/"), isAbsolute:posix.isAbsolute, dirname:posix.dirname, join:posix.join, createHash, randomUUID, mkdir, readdir, writeFile, unlink,
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
@@ -272,7 +273,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
+  return {api,updated,priorityOptions,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
@@ -306,7 +307,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,9);
+  assert.equal(s.dispatcher.opts.version,10);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1532,7 +1533,14 @@ test("external blockers, missing estimates, active ownership and incompatible gr
   s.assigned.add(49);
   s.child(50,2);
   s.linked.add(50);
-  await s.tick("blocked");
+  const invalid=await s.tick("blocked");
+  assert.equal(s.started.length,0);
+  assert.equal(invalid.filter(i=>i.error?.includes("Refine Estimate")).length,2);
+  for(const n of [47,48]) {
+    s.estimates.set(n,3);
+    s.setDeps(n,[open("external")]);
+  }
+  await s.tick("refined");
   assert.deepEqual(s.state(43).group.members.map(m=>m.issueNumber),[43]);
   assert.equal(s.started.length,1);
 });
@@ -1821,5 +1829,81 @@ test("configured RC budget pauses further automatic attempts",async()=>{
   s.configs.set("/mock",{enabled:true,maxReleaseCandidates:2});
   s.remoteRefs.add("refs/tags/v1.0.1-rc.2");
   assert.match((await s.tick("limit"))[0].skipped,/candidate limit/);
+  assert.equal(s.started.length,0);
+});
+
+test("Ready reselection approves new siblings without invalidating prior claims",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.child(46,1);
+  s.setStatus(42,"Ready");
+  s.updated.set(42,"2026-01-02T00:00:00Z");
+  s.addComment(89,10101,"User",44);
+  await s.tick("select");
+  assert.deepEqual(s.started.map(t=>t.number),[43,46]);
+  assert.equal(s.sent[0].id,"thread1");
+});
+
+test("changed Backlog body needs a fresh selection before launch",async()=>{
+  const s=epicFixture();
+  s.setDeps(42,[open("wait")]);
+  await assert.rejects(s.tick("select"),/SKIP/);
+  s.setBody(43,"different acceptance");
+  s.setDeps(42,[completed("wait")]);
+  assert.match((await s.tick("changed"))[0].error,/scope/);
+  assert.equal(s.started.length,0);
+  s.updated.set(42,"2026-03-01T00:00:00Z");
+  await s.tick("approved");
+  assert.equal(s.started.length,1);
+});
+
+test("a P0 standalone outranks an unrelated P3 chain, a P0 dependent promotes it",async()=>{
+  for (const urgent of [false,true]) {
+    const s=epicFixture({maxWip:1});
+    s.priorities.set(42,"P3");
+    s.priorities.set(43,"P3");
+    s.priorities.set(45,urgent?"P0":"P3");
+    s.setStatus(55,"Ready");
+    s.priorities.set(55,urgent?"P1":"P0");
+    await s.tick("rank");
+    assert.equal(s.started[0].number,urgent?43:55);
+  }
+});
+
+test("board priority option order wins inside an Epic and equal ranks share slots",async()=>{
+  const s=epicFixture({maxWip:2});
+  s.priorityOptions.push({name:"High"},{name:"Low"});
+  s.priorities.set(42,"Low");
+  s.child(46,5);
+  s.child(47,5);
+  s.priorities.set(46,"High");
+  s.priorities.set(47,"High");
+  s.setStatus(50,"Ready");
+  s.child(51,2,"other",50);
+  s.priorities.set(50,"High");
+  await s.tick("high");
+  assert.deepEqual(s.started.map(i=>i.number),[46,51]);
+});
+
+test("lower point cap splits dependency groups and zero review limit shares WIP",async()=>{
+  const s=epicFixture({maxStoryPoints:3,maxWip:1,maxReviewWip:0});
+  s.estimates.set(45,2);
+  await s.tick("small");
+  assert.equal(s.state(43).group.members.length,1);
+  s.setStatus(43,"In Review");
+  s.setStatus(60,"Ready");
+  await assert.rejects(s.tick("shared"),/WIP capacity/);
+});
+
+test("empty typed Epics, oversized tasks and canceled blockers report actionable reasons",async()=>{
+  const s=epicFixture();
+  s.setStatus(50,"Ready");
+  s.types.set(50,{name:"Epic"});
+  s.setStatus(51,"Ready");
+  s.estimates.set(51,13);
+  s.setDeps(43,[{id:"other",state:"CLOSED",stateReason:"NOT_PLANNED"}]);
+  const rows=await s.tick("diagnostics");
+  for(const reason of ["empty Epic","Estimate","Canceled prerequisite"])
+    assert.ok(rows.some(row=>row.error?.includes(reason)));
   assert.equal(s.started.length,0);
 });
