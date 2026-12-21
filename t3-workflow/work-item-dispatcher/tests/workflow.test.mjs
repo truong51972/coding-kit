@@ -167,7 +167,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       else if (args[0] === "for-each-ref") value = [...localRefs].join("\n");
       else if (args[0] === "ls-remote") {
         if (failBranchLookup) throw Error("network timeout");
-        value = [...remoteRefs].filter(ref=>args.includes("--tags")===ref.startsWith("refs/tags/")).map(ref => "a".repeat(40) + "\t" + ref).join("\n");
+        value = [...remoteRefs].filter(ref=>args.includes("--tags") ? args.slice(-2).some(pattern=>pattern.endsWith("*")?ref.startsWith(pattern.slice(0,-1)):ref===pattern) : !ref.startsWith("refs/tags/")).map(ref => "a".repeat(40) + "\t" + ref).join("\n");
       }
     } else if(file==="gha" && args[2]==="issue" && args[3]==="close") {
       closedIssues.add(Number(args[4]));
@@ -1657,11 +1657,10 @@ test("release task keeps the same thread across RC fixes and never closes as an 
   assert.ok(!s.commands.some(c=>c.file==="gha"));
 });
 
-test("invalid, undelegated, duplicate and already published versions never launch",async()=>{
-  for(const mode of ["invalid","undelegated","duplicate","published"]) {
+test("invalid, duplicate and already published versions never launch",async()=>{
+  for(const mode of ["invalid","duplicate","published"]) {
     const s=releaseFixture();
     if(mode==="invalid")s.releases.set(42,"v1.2.3-rc.1");
-    if(mode==="undelegated")delete s.mockEnv.T3_DISPATCH_RELEASE_REPOS;
     if(mode==="duplicate"){s.setStatus(43,"Ready");s.releases.set(43,"v1.0.1");}
     if(mode==="published")s.remoteRefs.add("refs/tags/v1.0.1");
     try {await s.tick(mode);} catch(e) {assert.match(e.message,/SKIP/);}
@@ -1768,4 +1767,59 @@ test("activation retries tolerate assignment and draft PRs",async()=>{
   s.linked.add(44);
   await s.tick("retry").catch(e=>assert.match(e.message,/SKIP/));
   assert.equal(s.status(42),"In Progress");
+});
+
+test("release metadata is inert outside delegated repositories",async()=>{
+  const s=setup();
+  s.releases.set(42,"v1.0.1");
+  await s.tick("plain");
+  assert.equal(s.started.length,1);
+  assert.equal(s.state(42).releaseVersion,undefined);
+  assert.ok(!s.commands.some(c=>JSON.stringify(c.args).includes("Release version")));
+});
+
+test("published targets consume no slot, whitespace is normalized, malformed versions are reported",async()=>{
+  const s=releaseFixture();
+  s.configs.set("/mock",{enabled:true,maxWip:1});
+  s.releases.set(42," v1.0.1 ");
+  s.remoteRefs.add("refs/tags/v1.0.1");
+  s.setStatus(43,"Ready");
+  s.releases.set(43,"bad");
+  s.setStatus(44,"Ready");
+  s.releases.set(44," v1.0.2 ");
+  const out=await s.tick("tags");
+  assert.ok(out.some(x=>x.skipped?.includes("Stable release")));
+  assert.ok(out.some(x=>x.error?.includes("Invalid release version")));
+  assert.equal(s.state(44).releaseVersion,"v1.0.2");
+  assert.doesNotMatch(s.started[0].args[3],/Delivery group/);
+});
+
+test("release fixes require trusted sources and later siblings preserve feedback",async()=>{
+  const s=releaseFixture();
+  await s.tick("release");
+  s.setStatus(42,"Blocked");
+  for (const n of [43,44]) {
+    s.setStatus(n,"Ready");
+    s.parents.set(n,"issue42");
+    s.estimates.set(n,2);
+    s.setDeps(42,[43,44].filter(v=>v<=n).map(v=>open("issue"+v)));
+    if(n===44){
+      s.setAuthor(n,"untrusted");
+      s.addComment(65,10101,"User",43);
+    }
+    await s.tick("fix"+n);
+  }
+  assert.equal(s.sent[0].id,"thread2");
+  assert.equal(s.started.length,2);
+  s.setAuthor(44,"fixture-owner");
+  await s.tick("approved");
+  assert.equal(s.started.length,3);
+});
+
+test("configured RC budget pauses further automatic attempts",async()=>{
+  const s=releaseFixture();
+  s.configs.set("/mock",{enabled:true,maxReleaseCandidates:2});
+  s.remoteRefs.add("refs/tags/v1.0.1-rc.2");
+  assert.match((await s.tick("limit"))[0].skipped,/candidate limit/);
+  assert.equal(s.started.length,0);
 });

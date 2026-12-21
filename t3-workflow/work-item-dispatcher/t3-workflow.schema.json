@@ -21,10 +21,11 @@
       "maximum": 1000,
       "default": 3
     },
-    "epicDispatch": { "type": "boolean", "default": false },
-    "maxReviewWip": { "type": "integer", "minimum": 1, "maximum": 1000 },
-    "targetStoryPoints": { "type": "integer", "minimum": 1, "maximum": 8, "default": 5 },
-    "maxStoryPoints": { "type": "integer", "minimum": 1, "maximum": 8, "default": 8 },
+    "maxReleaseCandidates": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 0, "description": "Pause automatic release dispatch at this RC number. Zero uses project procedures only." },
+    "epicDispatch": { "type": "boolean", "description": "Select leaf work through host-approved Epic parents.", "default": false },
+    "maxReviewWip": { "type": "integer", "description": "Separate review capacity. Zero shares implementation capacity.", "minimum": 0, "maximum": 1000 },
+    "targetStoryPoints": { "description": "Stop adding compatible work once this target is reached.", "type": "integer", "minimum": 1, "maximum": 8, "default": 5 },
+    "maxStoryPoints": { "description": "Hard point limit for an implementation group.", "type": "integer", "minimum": 1, "maximum": 8, "default": 8 },
     "board": {
       "type": "object",
       "additionalProperties": false,
@@ -71,6 +72,9 @@
             }
           }
         },
+        "estimateField": { "type": "string", "minLength": 1, "maxLength": 128, "default": "Estimate", "pattern": "^\\S(?:.*\\S)?$" },
+        "deliveryGroupField": { "type": "string", "minLength": 1, "maxLength": 128, "default": "Delivery group", "pattern": "^\\S(?:.*\\S)?$" },
+        "releaseVersionField": { "type": "string", "minLength": 1, "maxLength": 128, "default": "Release version", "pattern": "^\\S(?:.*\\S)?$" },
         "priorityField": {
           "type": "string",
           "minLength": 1,
