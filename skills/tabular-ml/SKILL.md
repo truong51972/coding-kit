@@ -5,6 +5,8 @@ description: Build, investigate, optimize, or review supervised ML on tabular da
 
 # Tabular ML
 
+Keep the project simple and the evaluation rigorous. Default to a compact Standard layout for multi-step projects. Use one notebook for a small question. Add infrastructure only for demonstrated needs. Research-level validation works in either layout.
+
 Start from the decision the prediction supports. Read the task, existing pipeline, data dictionary and evaluation contract before proposing changes. Preserve required models, metrics and submission formats. Use the project's tooling. Keep reviews read-only unless asked to implement.
 
 ## Choose the smallest useful path

@@ -10,24 +10,25 @@ Start with the reader's question. A single baseline and one comparison can share
 | Standard | A submission or a few related experiments | EDA, baseline, experiments, comparison, frozen evaluation. Combine adjacent steps when short |
 | Research | Multiple hypotheses share a baseline, expensive runs or independent branches | Keep the standard reading path and add a registry, reusable code, versioned outputs and links to detailed investigations |
 
-Default to one notebook per question. Split discovery, search or evaluation only when they have distinct inputs, costs or audiences. Keep holdout access explicit. A research project can still deliver one self-contained submission notebook.
+For a multi-step assignment, start with Standard. Use Research practices such as nested validation, paired error analysis or a run history independently of folder count. Retain one clear reading path even when research branches.
 
 ```text
-notebooks/
-  baseline.ipynb
-  experiments/
-    v1_physics/experiment.ipynb
-    v2_errors/01_diagnosis.ipynb
-    v2_errors/02_correction.ipynb
-  compare.ipynb
-  assessment.ipynb
-src/
-runs/
-  registry.csv
-  <experiment_id>/<run_id>/
+notebooks/       # Reader path, e.g. EDA, baseline, comparison, final
+experiments/     # One named notebook per question
+src/             # Reused transformations, fitting, evaluation
+runs/            # Saved evidence and a derived comparison table
+tests/           # Split, leakage, metric and export checks
 ```
 
-Use a short index or introductory cell for navigation. Add a per-version README when there are prerequisites or multiple entry points. Reuse project configuration and declare only overrides. Keep shared transformations and scoring in tested code, with the scientific change visible in the notebook.
+Combine short steps. Split a notebook only at a meaningful dependency, expensive independent stage or audience change. A title and introductory cell usually suffice. Add a directory and local README when several artifacts require navigation. Use a Python dictionary for a few settings. Move to shared configuration when variants multiply. Prefer the existing project tooling. Add a runner for repeated execution, a tracker for many runs or a pipeline tool for complex dependencies.
+
+## Pick a narrative
+
+- Exploration — question, data limitations, evidence, interpretation, next hypothesis.
+- Experiment — motivating failure, change, comparator, evaluation plan, results, errors, decision.
+- Report — recommendation, population and data, methods, decisive evidence, limitations, action.
+
+Adapt the order to the reader. Explain what changed after each important result. Avoid copying historical conclusions into newly trained reports without rechecking them.
 
 ## Track the decision separately from the run
 
@@ -38,7 +39,17 @@ Use the [registry header](../assets/experiment-registry.csv) for one row per hyp
 - Derive numeric comparisons from saved evidence. Check duplicate IDs, unresolved references and cycles in lineage, missing runs and incompatible splits. Verify row keys before counting paired errors. Keep scientific judgments separate from computed scores. Revisit them when results change.
 - Close with accepted (meets criteria), rejected (fails a criterion), inconclusive (evidence insufficient) or deferred (blocked on specific data or resources). Record the reason, evidence link and next question. Preserve negative results.
 
-## Version README and notebook flow
+## Minimal run storage
+
+For repeated fits, write a fresh `runs/<experiment_id>/<run_id>/`. Often three files suffice.
+
+- `config.json` — resolved settings, seeds, code and environment versions, input and split fingerprints, parent artifacts and decision policy.
+- `metrics.json` — metric definitions or version, split, sample size, values, threshold and guardrails.
+- `predictions.csv` — unique evaluation key, fold, prediction or score, decision and permitted labels or a secure reference. For repeated observations use a composite key.
+
+Publish only completed runs. Derive the run index from saved metadata. Keep the curated experiment decisions distinct from run history. An existing CSV and script are sufficient when they meet these needs. Mark missing historical metadata as unknown. Never assign today's environment to old results.
+
+## Notebook flow
 
 1. State the baseline, observed failure, hypothesis, single change or planned ablations, expected mechanism and potential regression.
 2. Name the data scope, split IDs, metric, minimum worthwhile gain and guardrails before training. Explain any retrospective choices.
@@ -46,6 +57,8 @@ Use the [registry header](../assets/experiment-registry.csv) for one row per hyp
 4. Begin each notebook with the question and navigation. Let each section explain why the next calculation matters. Follow each important table or figure with its interpretation. End with keep, reject or inconclusive, the evidence and the remaining uncertainty.
 
 ## Read-only comparison
+
+Separate viewing from rebuilding. A missing cache in view mode should explain how to rebuild and stop. Do not trigger training, assessment or CSV writes as a fallback. Verify by executing in fresh kernels and comparing artifact hashes and modification times before and after. Exercise a rebuild in a new directory and check that failure leaves earlier results intact.
 
 Open with the recommendation and the decisive evidence. Read saved outputs without refitting, tuning or silently regenerating missing runs. Identify the producing stage for missing artifacts. Verify row keys, target definition, split membership, metric and policy compatibility before pairing. Separate incompatible protocols into different tables.
 
