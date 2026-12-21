@@ -21,6 +21,10 @@
       "maximum": 1000,
       "default": 3
     },
+    "epicDispatch": { "type": "boolean", "default": false },
+    "maxReviewWip": { "type": "integer", "minimum": 1, "maximum": 1000 },
+    "targetStoryPoints": { "type": "integer", "minimum": 1, "maximum": 8, "default": 5 },
+    "maxStoryPoints": { "type": "integer", "minimum": 1, "maximum": 8, "default": 8 },
     "board": {
       "type": "object",
       "additionalProperties": false,

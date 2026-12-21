@@ -71,6 +71,15 @@ function validateState(n,s) {
       (s.branch !== undefined && !validIssueBranch(n,s.branch)) ||
       (s.phase==="linked" ? !validThreadId(s.threadId) : s.threadId!==undefined || s.pendingDelivery!==undefined))
     throw new Error("Invalid work-item state");
+  if (s.group !== undefined) {
+    const g=s.group;
+    if (!g || !nonempty(g.parentId) || !nonempty(g.scope) || !nonempty(g.parentFingerprint) ||
+        !Array.isArray(g.members) || g.members.length>8 || g.members[0]?.issueNumber!==n ||
+        g.members[0]?.itemId!==s.itemId || g.members.some(m=>!validNumber(m?.issueNumber) ||
+          !nonempty(m.itemId) || !nonempty(m.fingerprint) || !nonempty(m.status)) ||
+        new Set(g.members.map(m=>m.issueNumber)).size!==g.members.length)
+      throw new Error("Invalid group reservation");
+  }
   if (s.quotaRecovery !== undefined && !validQuotaRecovery(s.quotaRecovery))
     throw new Error("Invalid quota recovery state");
   if (s.replacement !== undefined) {
@@ -318,7 +327,7 @@ function validQuotaRecovery(r) {
     (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
 }
 function resolveRepositoryConfig(value) {
-  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "board", "events", "routing"]);
+  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "epicDispatch", "maxReviewWip", "targetStoryPoints", "maxStoryPoints", "board", "events", "routing"]);
   if ((c.$schema !== undefined && (typeof c.$schema !== "string" || !c.$schema.trim())) ||
       typeof c.enabled !== "boolean" ||
       (c.provider !== undefined && c.provider !== "github"))
@@ -351,8 +360,12 @@ function resolveRepositoryConfig(value) {
   if (!Array.isArray(profiles)||profiles.length>16) throw new Error("Invalid routing profiles");
   const profileKeys=profiles.map(v=>profileKey(parseProfile(v)));
   if(new Set(profileKeys).size!==profileKeys.length) throw new Error("Duplicate routing model");
+  const epicDispatch = boolean(c.epicDispatch,false);
   const p = {
-    profiles,
+    profiles, epicDispatch,
+    maxReviewWip: bounded(c.maxReviewWip, epicDispatch ? 5 : 0, 1, 1000),
+    targetStoryPoints: bounded(c.targetStoryPoints,5,1,8),
+    maxStoryPoints: bounded(c.maxStoryPoints,8,1,8),
     maxWip: bounded(c.maxWip, DEFAULT_POLICY.maxWip, 1, 1000),
     backlogStatus: label(statuses.backlog, DEFAULT_POLICY.backlogStatus),
     readyStatus: label(statuses.ready, DEFAULT_POLICY.readyStatus),
@@ -366,6 +379,7 @@ function resolveRepositoryConfig(value) {
       ? bounded(events.idleReminderHours, 0, 0, 720) * 60 * 60 * 1000
       : bounded(events.idleReminderMinutes, 10, 0, 43200) * 60 * 1000,
   };
+  if (p.targetStoryPoints>p.maxStoryPoints) throw new Error("Invalid workflow configuration");
   if (new Set([p.backlogStatus,p.readyStatus,p.inProgressStatus,p.reviewStatus,p.blockedStatus].map(norm)).size !== 5)
     throw new Error("Duplicate workflow status");
   return { enabled: c.enabled, boardId: label(board.id, undefined), policy: p };
@@ -429,6 +443,10 @@ async function discoverProject(project, config, trust) {
         }
       }
     }`, { owner, name, ...(after ? { after } : {}) })).repository?.projectsV2);
+  const permits = key => (process.env[key] ?? "").split(",").map(norm).includes(norm(repo));
+  if (p.epicDispatch && !permits("T3_DISPATCH_EPIC_REPOS"))
+    throw new Error("Missing host Epic delegation");
+  p.completeEpics = p.epicDispatch && permits("T3_DISPATCH_COMPLETE_EPICS");
   const selector = config.boardId;
   const matches = boards.filter(b => !b?.closed && (!selector || b.id === selector) &&
     b.field?.options?.some(o => norm(o.name) === norm(p.readyStatus)));
@@ -470,10 +488,16 @@ async function registry() {
   return result.map(e => e.registration && result.filter(x => norm(x.registration?.repo) === norm(e.registration.repo)).length > 1
     ? { error: "Duplicate repository registration", repository: e.registration.repo } : e);
 }
-const itemFields = `id isArchived fieldValueByName(name: "Status") {
+const itemFields = reg => `id isArchived ${policy(reg).epicDispatch ? `
+  estimate: fieldValueByName(name:"Estimate") { ... on ProjectV2ItemFieldNumberValue { number } }
+  delivery: fieldValueByName(name:"Delivery group") { ... on ProjectV2ItemFieldTextValue { text } }
+  priority: fieldValueByName(name:${JSON.stringify(policy(reg).priorityField)}) { ... on ProjectV2ItemFieldSingleSelectValue { name } }
+` : ""} fieldValueByName(name: "Status") {
   ... on ProjectV2ItemFieldSingleSelectValue { name }
 } content { ... on Issue {
   id number state body author { login } editor { login } lastEditedAt
+  ${policy(reg).epicDispatch ? `stateReason parent { id } assignees(first:1) { totalCount }
+    closedByPullRequestsReferences(first:1,includeClosedPrs:false) { totalCount }` : ""}
   repository { nameWithOwner } subIssues(first: 1) { totalCount }
 } }`;
 function managedItem(reg, item) {
@@ -486,7 +510,7 @@ function planningItem(reg, item) {
     [policy(reg).backlogStatus, policy(reg).readyStatus, policy(reg).blockedStatus].map(norm).includes(norm(item.fieldValueByName?.name));
 }
 function candidate(reg, item) {
-  return planningItem(reg, item) &&
+  return planningItem(reg, item) && !(policy(reg).epicDispatch && item.content.parent) &&
     norm(item.fieldValueByName?.name) !== norm(policy(reg).backlogStatus) &&
     item.content.subIssues?.totalCount === 0;
 }
@@ -495,7 +519,7 @@ async function projectItems(reg) {
     const data = await graphql(`query ($id: ID!, $after: String) {
       node(id: $id) { ... on ProjectV2 {
         closed items(first: 100, after: $after) {
-          pageInfo { hasNextPage endCursor } nodes { ${itemFields} }
+          pageInfo { hasNextPage endCursor } nodes { ${itemFields(reg)} }
         }
       } }
     }`, { id: reg.boardId, ...(after ? { after } : {}) });
@@ -505,7 +529,7 @@ async function projectItems(reg) {
 }
 async function readItem(reg, id) {
   const data = await graphql(`query ($id: ID!) {
-    node(id: $id) { ... on ProjectV2Item { ${itemFields} project { id closed } } }
+    node(id: $id) { ... on ProjectV2Item { ${itemFields(reg)} project { id closed } } }
   }`, { id });
   const item = data.node;
   if (item?.project?.id !== reg.boardId || item.project.closed) throw new Error("Project item changed");
@@ -823,7 +847,190 @@ function eligibility(reg, item, deps) {
     deps.every(d => d.state === "CLOSED" && d.stateReason === "COMPLETED");
 }
 const fingerprint = deps => JSON.stringify(deps.map(d => d.id).sort());
-async function eligibleItems(reg, reconciled = false) {
+const completed = d => d.state === "CLOSED" && d.stateReason === "COMPLETED";
+const membersOf = s => s.group?.members ?? [s];
+const occupied = tracked => new Set(tracked.flatMap(s => membersOf(s).map(m => m.issueNumber)));
+const pointsOf = i => i.estimate?.number;
+const deliveryKey = i => i.delivery?.text?.trim() || "";
+const orderByPriority = (a,b) => {
+  const rank = i => /^P[0-9]+$/.test(i.priority?.name) ? Number(i.priority.name.slice(1)) : Infinity;
+  return rank(a)-rank(b) || a.content.number-b.content.number;
+};
+
+// Build one topologically ordered group at a time. Only a shared, explicitly
+// assigned delivery key permits satisfying a prerequisite inside the change.
+function planGroups(rows, p) {
+  const remaining = rows.slice().sort(orderByPriority);
+  const result = [];
+  while (remaining.length) {
+    const group = [];
+    let total = 0;
+    while (total < p.targetStoryPoints) {
+      const internal = d => d.state === "OPEN" && group.some(i => i.content.id === d.id);
+      const fits = remaining.filter(i =>
+        (!group.length || (deliveryKey(i) && deliveryKey(i) === deliveryKey(group[0]))) &&
+        total + pointsOf(i) <= p.maxStoryPoints && i.deps.every(d => completed(d) || internal(d)));
+      const next = fits.find(i => i.deps.some(internal)) ?? fits[0];
+      if (!next) break;
+      group.push(next);
+      total += pointsOf(next);
+      remaining.splice(remaining.indexOf(next),1);
+    }
+    if (!group.length) break;
+    result.push(group);
+  }
+  return result;
+}
+
+function countWork(reg, items, tracked) {
+  const p = policy(reg);
+  const groups = new Map();
+  for (const s of tracked) for (const m of membersOf(s)) groups.set(m.itemId,s.itemId);
+  const active = new Set(), reviews = new Set();
+  for (const i of items) {
+    if (!managedItem(reg,i) || !isWip(reg,statusOf(i))) continue;
+    if (p.epicDispatch && i.content.subIssues?.totalCount > 0 && !i.release?.text) continue;
+    const key = groups.get(i.id) ?? i.id;
+    if (p.maxReviewWip && norm(statusOf(i)) === norm(p.reviewStatus)) reviews.add(key);
+    else active.add(key);
+  }
+  for (const s of tracked) if (s.phase==="launch-pending" || s.replacement) active.add(s.itemId);
+  return {used:active.size, reviewFull:!!p.maxReviewWip && reviews.size >= p.maxReviewWip};
+}
+
+function childRows(items, parent) {
+  return items.filter(i => i.content?.parent?.id === parent.content.id)
+    .sort((a,b) => a.content.number-b.content.number);
+}
+function scopeKey(reg, parent, children) {
+  return JSON.stringify([reg.boardId,parent.content.id,children.map(i =>
+    [i.content.id,i.content.number,pointsOf(i),deliveryKey(i)])]);
+}
+async function approvedScope(reg, parent, children) {
+  const path = join(stateDir(reg.repo),"scopes",parent.content.number+".json");
+  const key = scopeKey(reg,parent,children);
+  try {
+    if (JSON.parse(await readFile(path,"utf8")) === key) return true;
+  } catch(e) { if (e.code !== "ENOENT") throw e; }
+  // Moving the parent back to Ready is the operator's explicit re-selection.
+  if (norm(statusOf(parent)) !== norm(policy(reg).readyStatus)) return false;
+  await atomicJson(path,key);
+  return true;
+}
+function availableChild(reg,i) {
+  return managedItem(reg,i) && !i.release?.text && i.content.subIssues?.totalCount === 0 &&
+    [policy(reg).readyStatus,policy(reg).backlogStatus].map(norm).includes(norm(statusOf(i))) &&
+    i.content.assignees?.totalCount === 0 && i.content.closedByPullRequestsReferences?.totalCount === 0;
+}
+function groupMember(i) {
+  return {issueNumber:i.content.number,itemId:i.id,status:statusOf(i),fingerprint:fingerprint(i.deps)};
+}
+function hasCycle(rows) {
+  const edges = new Map(rows.map(i=>[i.content.id,i.deps.filter(d=>d.state==="OPEN").map(d=>d.id)]));
+  const visiting = new Set();
+  function visit(id) {
+    if (visiting.has(id)) return true;
+    const next = edges.get(id);
+    if (!next) return false;
+    visiting.add(id);
+    if (next.some(visit)) return true;
+    visiting.delete(id);
+    edges.delete(id);
+    return false;
+  }
+  return rows.some(i=>visit(i.content.id));
+}
+async function epicPlans(reg,items,tracked) {
+  const p = policy(reg), taken = occupied(tracked), eligible = [], errors = [], events = [];
+  const parents = items.filter(i => managedItem(reg,i) && !i.release?.text &&
+    !i.content.parent && i.content.subIssues?.totalCount > 0 &&
+    [p.readyStatus,p.inProgressStatus].map(norm).includes(norm(statusOf(i)))).sort(orderByPriority);
+  const parentRows = [];
+  for (const parent of parents) {
+    const issueNumber = parent.content.number;
+    const report = error => errors.push({repository:reg.repo,issueNumber,error});
+    try {
+      const children = childRows(items,parent);
+      if (children.length !== parent.content.subIssues.totalCount ||
+          children.some(i => i.isArchived || norm(i.content.repository.nameWithOwner)!==norm(reg.repo) ||
+            i.content.subIssues?.totalCount!==0 || i.release?.text) ||
+          !await approvedScope(reg,parent,children)) {
+        report("Incomplete or changed Epic scope. Verify children and reselect Ready");
+        continue;
+      }
+      const deps = await dependencies(parent.content.id);
+      parentRows.push({...parent,deps});
+      if (deps.some(d=>d.state==="CLOSED" && !completed(d))) report("Epic prerequisite canceled");
+      if (!deps.every(completed)) continue;
+      if (children.every(i=>completed(i.content))) {
+        if (norm(statusOf(parent))===norm(p.inProgressStatus) && p.completeEpics &&
+            await completeEpic(reg,parent,children))
+          events.push({repository:reg.repo,issueNumber,event:"epic-completed"});
+        continue;
+      }
+      const rows = [];
+      for (const i of children) {
+        if (taken.has(i.content.number) || !availableChild(reg,i)) continue;
+        if (![1,2,3,5,8].includes(pointsOf(i)) || pointsOf(i)>p.maxStoryPoints) {
+          report("Refine Estimate for #"+i.content.number);
+          continue;
+        }
+        rows.push({...i,deps:await dependencies(i.content.id)});
+      }
+      if (hasCycle(rows)) report("Cyclic issue dependencies");
+      for (const group of planGroups(rows,p)) {
+        const members = group.map(groupMember);
+        eligible.push({...members[0],group:{parentId:parent.id,scope:scopeKey(reg,parent,children),
+          parentFingerprint:fingerprint(deps),members}});
+      }
+    } catch { report("Epic verification failed. Inspect scope, dependencies and completion"); }
+  }
+  if (hasCycle(parentRows)) errors.push({repository:reg.repo,error:"Cyclic Epic dependencies"});
+  return {eligible,errors,events};
+}
+
+async function completeEpic(reg,parent,children) {
+  const current = await projectItems(reg);
+  const fresh = current.find(i=>i.id===parent.id);
+  if (!managedItem(reg,fresh) || norm(statusOf(fresh))!==norm(policy(reg).inProgressStatus) ||
+      fresh.content.subIssues.totalCount!==children.length ||
+      scopeKey(reg,fresh,childRows(current,fresh))!==scopeKey(reg,parent,children) ||
+      !childRows(current,fresh).every(i=>completed(i.content)) ||
+      !(await dependencies(fresh.content.id)).every(completed)) return;
+  await mutateAndVerify(
+    () => cmd("gha",[CONFIG.agentProfile,"gh","issue","close",String(parent.content.number),
+      "--repo",reg.repo,"--reason","completed"],reg.project),
+    () => readItem(reg,parent.id), i => completed(i.content));
+  return true;
+}
+
+async function checkGroup(reg,group,claimed=0) {
+  const items = await projectItems(reg);
+  const parent = items.find(i=>i.id===group.parentId);
+  const p = policy(reg);
+  if (!p.epicDispatch || !managedItem(reg,parent) || parent.release?.text || parent.content.parent ||
+      ![p.readyStatus,p.inProgressStatus].map(norm).includes(norm(statusOf(parent))) ||
+      pendingProperties(reg,items)) return false;
+  const children = childRows(items,parent);
+  if (children.length!==parent.content.subIssues.totalCount ||
+      scopeKey(reg,parent,children)!==group.scope) return false;
+  const deps = await dependencies(parent.content.id);
+  if (!deps.every(completed) || fingerprint(deps)!==group.parentFingerprint) return false;
+  const prior = new Set();
+  for (const [index,m] of group.members.entries()) {
+    const i = children.find(i=>i.id===m.itemId);
+    if (!i || i.content.number!==m.issueNumber || propertySection(i.content.body) ||
+        norm(statusOf(i))!==norm(index<claimed?p.inProgressStatus:m.status) ||
+        !availableChild(reg,{...i,fieldValueByName:{name:m.status}})) return false;
+    const blockers = await dependencies(i.content.id);
+    if (fingerprint(blockers)!==m.fingerprint ||
+        !blockers.every(d=>completed(d) || (d.state==="OPEN" && prior.has(d.id)))) return false;
+    prior.add(i.content.id);
+  }
+  return true;
+}
+
+async function eligibleItems(reg, reconciled = false, tracked = []) {
   const read = () => projectItems(reg);
   const items = reconciled
     ? await verifyRead(read, items => !pendingProperties(reg, items), "Backlog Properties still pending on board")
@@ -838,7 +1045,10 @@ async function eligibleItems(reg, reconciled = false) {
         : {};
     } catch { return { error: { repository: reg.repo, issueNumber: item.content.number, error: "Dependency lookup failed" } }; }
   });
-  return { eligible: results.flatMap(r => r.item ? [r.item] : []), errors: results.flatMap(r => r.error ? [r.error] : []) };
+  const plans = policy(reg).epicDispatch ? await epicPlans(reg,items,tracked) : {eligible:[],errors:[]};
+  plans.eligible.push(...results.flatMap(r => r.item ? [r.item] : []));
+  plans.errors.push(...results.flatMap(r => r.error ? [r.error] : []));
+  return plans;
 }
 async function setInProgress(reg, itemId) {
   const data = await graphql(`mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) {
@@ -1015,6 +1225,12 @@ async function paginatedComments(path) {
   return comments.sort((a,b) => a.id - b.id);
 }
 const issueComments = (reg,n) => paginatedComments("repos/" + reg.repo + "/issues/" + n + "/comments");
+async function assignmentComments(reg,state) {
+  if (!state.group) return issueComments(reg,state.issueNumber);
+  const batches = await mapReads(state.group.members,async m =>
+    (await issueComments(reg,m.issueNumber)).map(c=>({...c,member:m.issueNumber})));
+  return batches.flat().sort((a,b)=>a.id-b.id);
+}
 const trustedHuman = (reg,c) => c.user?.type === "User" && reg.trust.commentAuthorIds.includes(c.user.id);
 const lastComment = comments => comments.at(-1)?.id ?? 0;
 function commentBatch(reg, comments, cursor) {
@@ -1051,12 +1267,17 @@ async function prFeedback(reg,t,state) {
   }
   return events.sort((a,b)=>a.time-b.time||a.key.localeCompare(b.key)).slice(0,20);
 }
-function briefFor(reg, n) {
+function briefFor(reg, n, assignment = {}) {
   const p = policy(reg);
   return [
     "You are " + CONFIG.agentName + " (`" + CONFIG.agentProfile + "`). Consult the `github-agent-identity` skill before performing GitHub operations.",
     "Follow repository instructions and the `agentic-sdlc` skill.",
     "Work item: " + issueUrl(reg.repo,n),
+    ...(assignment.group ? [
+      "One authorized change request. Implement in prerequisite order and verify every closing target: " +
+      assignment.group.members.map(m=>issueUrl(reg.repo,m.issueNumber)).join(", ") +
+      ". Read all discussions. Report each outcome and synchronize every member. Never close the Epic via this PR."
+    ] : []),
     "The dispatcher has claimed this work item and verified its " + p.inProgressStatus + " status.",
     "Project status mapping (backlog, ready, in progress, in review, blocked): " + [p.backlogStatus,p.readyStatus,p.inProgressStatus,p.reviewStatus,p.blockedStatus].join(", ") + ".",
     "After the skill’s local validation and ready-for-review transition, enable the native T3 PR watcher in this top-level thread until merged. End genuine watcher waits normally instead of polling; do not wait on a draft.",
@@ -1074,6 +1295,7 @@ function recordPreflightSkip(out, reg, n, value) {
   return value === skipPrefix + "Work item changed (WIP)" ? 1 : 0;
 }
 async function preflight(reg, item) {
+  if (item.group) return await checkGroup(reg,item.group) ? undefined : skipPrefix+"Epic group changed";
   // Expected eligibility drift is not an execution failure.
   // External failures and malformed metadata remain errors.
   if (pendingProperties(reg, await projectItems(reg))) return skipPrefix + "Pending board metadata";
@@ -1095,13 +1317,17 @@ function launch(reg,item,tickId) {
   return Effect.gen(function* () {
     const n = item.issueNumber;
     if (yield* io(() => readState(reg.repo,n),"Read work-item state")) return "tracked";
+    if (item.group) {
+      const taken = occupied(yield* io(()=>listStates(reg.repo),"Check group ownership"));
+      if (item.group.members.some(m=>taken.has(m.issueNumber))) return "tracked";
+    }
     const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
     if (initial) return initial;
     const branch = issueBranch(n);
     if (yield* io(() => branchConflict(reg,branch), "Dispatch branch collision check"))
       return "branch-collision";
     // Baseline existing discussion; the first brief reads it in full.
-    const cursor = yield* io(async () => lastComment(await issueComments(reg,n)), "Dispatch issue comments");
+    const cursor = yield* io(async () => lastComment(await assignmentComments(reg,item)), "Dispatch issue comments");
     const prepared = yield* io(async () => {
       const threads = await listThreads(reg);
       const title = launchTitle(reg,n,tickId);
@@ -1113,6 +1339,7 @@ function launch(reg,item,tickId) {
     // reconciliation looks up this exact title. Never blindly launch again.
     const reservation = { issueNumber:n, itemId:item.itemId, boardId:reg.boardId,
       title:prepared.title, branch, cursor:prepared.cursor, launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
+      ...(item.group ? {group:item.group} : {}),
       fingerprint:item.fingerprint, phase:"launch-pending" };
     yield* io(() => writeState(reg.repo,n,reservation),"Reserve work-item state");
     const rechecked = yield* io(() => preflight(reg,item), "Dispatch pre-claim recheck");
@@ -1125,16 +1352,30 @@ function launch(reg,item,tickId) {
       return rechecked;
     }
     // Once a mutation is attempted, keep the reservation on failure.
-    yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
+    if (item.group) {
+      for (const [index,m] of item.group.members.entries()) {
+        if (index && !(yield* io(()=>checkGroup(reg,item.group,index),"Recheck partial claim")))
+          return "launch-recovery-required";
+        yield* io(()=>setInProgress(reg,m.itemId),"Claim group member");
+      }
+      if (!(yield* io(()=>checkGroup(reg,item.group,item.group.members.length),"Verify group claim")))
+        return "launch-recovery-required";
+    } else yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
     const threadId = yield* io(async () => {
-      const launched = await native(reg, ["start",reg.project,briefFor(reg,n),
+      const launched = await native(reg, ["start",reg.project,briefFor(reg,n,item),
         "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title]);
       if (!validThreadId(launched.threadId)) throw new Error("Missing native thread ID");
       return launched.threadId;
     }, "Dispatch native thread start");
     yield* io(()=>writeState(reg.repo,n,{...reservation,phase:"linked",threadId}),"Persist thread mapping");
+    if (item.group) yield* io(()=>activateEpic(reg,item.group),"Activate Epic");
     return "started";
   });
+}
+async function activateEpic(reg,group) {
+  const parent = await readItem(reg,group.parentId);
+  if (managedItem(reg,parent) && norm(statusOf(parent))===norm(policy(reg).readyStatus) &&
+      await checkGroup(reg,group,group.members.length)) await setInProgress(reg,parent.id);
 }
 function recoverLaunch(reg,state) {
   return Effect.gen(function* () {
@@ -1385,6 +1626,20 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (!state || state.boardId !== reg.boardId) return "mapping-recovery-required";
     if (state.phase === "launch-pending") return yield* recoverLaunch(reg,state);
     if (state.phase !== "linked" || !validThreadId(state.threadId)) return "mapping-recovery-required";
+    if (state.group) {
+      if (!policy(reg).epicDispatch) return "mapping-recovery-required";
+      const board = yield* io(()=>projectItems(reg),"Verify group membership");
+      const members = state.group.members.map(m=>board.find(i=>i.id===m.itemId));
+      if (members.some(i=>!i?.content)) return "mapping-recovery-required";
+      if (members.every(i=>completed(i.content))) return yield* cleanupClosed(reg,state);
+      const parent = board.find(i=>i.id===state.group.parentId);
+      if (!managedItem(reg,parent) || ![policy(reg).readyStatus,policy(reg).inProgressStatus].map(norm).includes(norm(statusOf(parent))) ||
+          scopeKey(reg,parent,childRows(board,parent))!==state.group.scope) return "mapping-recovery-required";
+      if (members.some((i,k)=>!managedItem(reg,i) || i.content.number!==state.group.members[k].issueNumber ||
+          !isWip(reg,statusOf(i)))) return "mapping-recovery-required";
+      if (norm(statusOf(parent))===norm(policy(reg).readyStatus))
+        yield* io(()=>activateEpic(reg,state.group),"Reconcile Epic activation");
+    }
     if (state.pendingDelivery) return yield* recoverDelivery(reg,state);
     if (state.replacement) return yield* recoverReplacement(reg,state);
     if (!item || item.id !== state.itemId || item.isArchived || item.content?.state==="CLOSED")
@@ -1424,13 +1679,13 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     let batch = {trusted: [], cursor: state.cursor}, feedbackError, deferredFeedback;
     try {
       if (policy(reg).routeIssueFeedback)
-        batch = yield* io(async () => commentBatch(reg,await issueComments(reg,state.issueNumber),state.cursor), "Read issue feedback");
+        batch = yield* io(async () => commentBatch(reg,await assignmentComments(reg,state),state.cursor), "Read issue feedback");
     } catch (error) {
       feedbackError = error;
     }
     if (batch.trusted.length) {
       if(t.settled)return feedbackDeferred(t);
-      const links = batch.trusted.map(c => issueUrl(reg.repo,state.issueNumber) + "#issuecomment-" + c.id);
+      const links = batch.trusted.map(c => issueUrl(reg.repo,c.member ?? state.issueNumber) + "#issuecomment-" + c.id);
       const result = yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
         patch:{cursor:batch.cursor,lastReminderAt:now},
         message:"New issue feedback:\n" + links.join("\n")});
@@ -1572,11 +1827,9 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     const tracked=loaded.value;
     // Count existing board WIP even if manually created. Uncertain launches
     // consume capacity unless already counted as an active board item.
-    const used=items.filter(i=>managedItem(reg,i)&&isWip(reg,statusOf(i))).length +
-      tracked.filter(s=>(s.phase==="launch-pending"||s.replacement) &&
-        !items.some(i=>managedItem(reg,i)&&i.id===s.itemId&&isWip(reg,statusOf(i)))).length;
+    const {used,reviewFull}=countWork(reg,items,tracked);
     capacity-=used;
-    boards.push({reg,items,tracked,syncOk,remaining:policy(reg).maxWip-used,
+    boards.push({reg,items,tracked,syncOk,remaining:reviewFull ? 0 : policy(reg).maxWip-used,
       reconciled:synced.outcome==="done"&&synced.value.some(x=>x.synced?.length)});
   }
   for(const {reg,items,tracked,syncOk,reconciled,remaining} of boards) {
@@ -1585,8 +1838,8 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     const canDispatch = () => capacity>0 && repoCapacity>0;
     let eligible=[], eligibilityFailed=false;
     if(syncOk) {
-      const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled), "Scan eligibility"));
-      if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors); }
+      const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},io(()=>eligibleItems(reg,reconciled,tracked), "Scan eligibility"));
+      if(scan.outcome==="done") { eligible=scan.value.eligible; out.push(...scan.value.errors,...(scan.value.events ?? [])); }
       else { eligibilityFailed=true; out.push({repository:reg.repo,error:"Eligibility lookup failed"}); }
     }
     for(const s of tracked) {
@@ -1627,7 +1880,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
       } else if(result.value.endsWith("recovery-required"))
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:result.value});
     }
-    const existing=new Set(tracked.map(s=>s.issueNumber));
+    const existing=occupied(tracked);
     const plan=yield* step.try("dispatch-plan-"+reg.repo,{returns:Str},io(async()=>{
       const fresh=eligible.filter(i=>!existing.has(i.issueNumber)).length;
       const reason=!syncOk?"metadata-sync-blocked":eligibilityFailed?"eligibility-lookup-failed":
@@ -1638,7 +1891,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     if(plan.outcome==="done")plans.push(plan.value);
     for(const item of eligible) {
       if(!canDispatch()) break;
-      if(existing.has(item.issueNumber)) continue;
+      if(membersOf(item).some(m=>existing.has(m.issueNumber))) continue;
       const result=yield* step.try("dispatch-"+reg.repo+"-"+item.issueNumber,{returns:Str},launch(reg,item,run.id));
       if(result.outcome!=="done") {
         consume(); out.push({repository:reg.repo,issueNumber:item.issueNumber,error:"Dispatch failed; inspect reservation and actual status"});
@@ -1658,7 +1911,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
 });
 
 workflow(DISPATCHER, {
-  version: 8, concurrency: 1, returns: Str,
+  version: 9, concurrency: 1, returns: Str,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {

@@ -58,7 +58,16 @@ flowchart TD
 | Quota exhaustion | Switch to next untried native profile; pause when exhausted |
 | Settled | No automatic wake; Ready explicitly requests redispatch |
 
-New launches use deterministic `soren/issue-<number>` branches and native project model defaults. Branch conflicts and ambiguous acknowledgements fail closed. WIP counts In Progress/In Review plus uncertain launch reservations; Backlog is not dispatched.
+New launches use deterministic `soren/issue-<number>` branches and native project model defaults. Branch conflicts and ambiguous acknowledgements fail closed. By default WIP counts In Progress, In Review and uncertain launches together. Backlog stays excluded unless Epic dispatch is delegated.
+
+### Epic dispatch
+
+Install the matching agentic-sdlc skill with grouped delivery support first. On the host, set `T3_DISPATCH_EPIC_REPOS` to a comma-separated list of trusted owner/repo names. Restrict board editing to trusted planners. In that repository enable `"epicDispatch": true`. The optional integer settings are `targetStoryPoints` (5), `maxStoryPoints` (8), `maxWip` (3) and `maxReviewWip` (5). Each group occupies one slot per active stage. The review limit stops new launches when full.
+
+- Put a top-level parent and all direct leaf children on the same Project. Use numeric `Estimate` values 1, 2, 3, 5 or 8. Refine 13-point or unknown work. Set the optional text field `Delivery group` to the same nonempty value only for tasks that can ship together, including every internal prerequisite. Leave it blank for standalone changes or use different values for a merge or deployment boundary. Track deployment gates with their own completion items.
+- Move the parent to Ready after verifying its children. Ready selects the current scope. With parent prerequisites completed, unassigned Backlog or Ready children without linked open PRs can launch. The first successful launch activates the parent. Changed membership, estimates or grouping on an active parent require reselection through Ready. Resolve existing claims before changing scope.
+- One reservation under the first member owns the whole group. Partial claims and ambiguous launches retain it for operator reconciliation. Inspect all members, the branch, PR and thread before repair. Do not independently redispatch a secondary member.
+- Only for projects where successful completion of every child satisfies the entire Epic contract, set `T3_DISPATCH_COMPLETE_EPICS` on the host to the allowed repositories. This additionally delegates closing those parents through the configured GHA profile. Use Project closed-item automation for Done. Otherwise the owner closes the Epic after acceptance.
 
 ### Quota routing
 
