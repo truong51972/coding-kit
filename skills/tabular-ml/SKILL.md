@@ -1,6 +1,6 @@
 ---
 name: tabular-ml
-description: Build, investigate, optimize, or review supervised ML on tabular data. Use for leakage audits, feature experiments, distribution shift, error-driven refinement, temporal and grouped validation, model comparison, cost-sensitive thresholds, experiment tracking, versioned notebooks, reproducible predictions and reports. Covers binary and multiclass classification and regression.
+description: Build, investigate, optimize, or review supervised ML on tabular data. Use for leakage audits, feature experiments, distribution shift, error-driven refinement, temporal and grouped validation, model comparison, cost-sensitive thresholds, experiment tracking with MLflow, reducing ML boilerplate, versioned notebooks, reproducible predictions and reports. Covers binary and multiclass classification and regression.
 ---
 
 # Tabular ML
@@ -8,6 +8,8 @@ description: Build, investigate, optimize, or review supervised ML on tabular da
 Keep the project simple and the evaluation rigorous. Default to a compact Standard layout for multi-step projects. Use one notebook for a small question. Add infrastructure only for demonstrated needs. Research-level validation works in either layout.
 
 Start from the decision the prediction supports. Read the task, existing pipeline, data dictionary and evaluation contract before proposing changes. Preserve required models, metrics and submission formats. Use the project's tooling. Keep reviews read-only unless asked to implement.
+
+**Framework first.** Before writing a runner, tracker, search loop or preprocessing framework, check what the project and established libraries already handle. Prefer the smallest supported solution that removes maintenance work. Keep domain logic, validation and decision rules explicit. Read [framework selection and tracking](references/experiment-management.md) when adding or replacing infrastructure.
 
 ## Choose the smallest useful path
 

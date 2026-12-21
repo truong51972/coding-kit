@@ -20,7 +20,7 @@ runs/            # Saved evidence and a derived comparison table
 tests/           # Split, leakage, metric and export checks
 ```
 
-Combine short steps. Split a notebook only at a meaningful dependency, expensive independent stage or audience change. A title and introductory cell usually suffice. Add a directory and local README when several artifacts require navigation. Use a Python dictionary for a few settings. Move to shared configuration when variants multiply. Prefer the existing project tooling. Add a runner for repeated execution, a tracker for many runs or a pipeline tool for complex dependencies.
+Combine short steps. Split a notebook only at a meaningful dependency, expensive independent stage or audience change. A title and introductory cell usually suffice. Add a directory and local README when several artifacts require navigation. Use a Python dictionary for a few settings. Move to shared configuration when variants multiply. Prefer the existing project tooling. Check [framework options](experiment-management.md) before adding automation. Use tracker-native run IDs and artifact paths when available.
 
 ## Pick a narrative
 
@@ -32,16 +32,16 @@ Adapt the order to the reader. Explain what changed after each important result.
 
 ## Track the decision separately from the run
 
-Use the [registry header](../assets/experiment-registry.csv) for one row per hypothesis. An experiment ID is stable across seeds, folds and grid points. The parent is the investigation that motivated this question. The baseline is the actual comparator. For example, an error audit can motivate a feature change while the original HGB remains the baseline. Never infer either relationship from numbering.
+Record each hypothesis in the existing tracker or use the [registry header](../assets/experiment-registry.csv) for a lightweight alternative. An experiment ID is stable across seeds, folds and grid points. The parent is the investigation that motivated this question. The baseline is the actual comparator. For example, an error audit can motivate a feature change while the original HGB remains the baseline. Never infer either relationship from numbering.
 
 - Before fitting, record the observation, proposed change, expected mechanism, validation protocol, minimum gain and guardrails in the [design](../assets/experiment-template.yaml). Mark retrospective designs explicitly.
 - Save keyed predictions and run metadata under unique run IDs. Connect the [metric table](../assets/model-comparison.csv) to the registry using config_id as the experiment ID or an explicit mapping. Keep one row per run, split, policy and metric. Leave unavailable fields blank.
 - Derive numeric comparisons from saved evidence. Check duplicate IDs, unresolved references and cycles in lineage, missing runs and incompatible splits. Verify row keys before counting paired errors. Keep scientific judgments separate from computed scores. Revisit them when results change.
 - Close with accepted (meets criteria), rejected (fails a criterion), inconclusive (evidence insufficient) or deferred (blocked on specific data or resources). Record the reason, evidence link and next question. Preserve negative results.
 
-## Minimal run storage
+## File-based fallback
 
-For repeated fits, write a fresh `runs/<experiment_id>/<run_id>/`. Often three files suffice.
+When files suffice and no tracker manages artifacts, write a fresh `runs/<experiment_id>/<run_id>/`. Often three files suffice.
 
 - `config.json` — resolved settings, seeds, code and environment versions, input and split fingerprints, parent artifacts and decision policy.
 - `metrics.json` — metric definitions or version, split, sample size, values, threshold and guardrails.
