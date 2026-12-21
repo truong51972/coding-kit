@@ -3,7 +3,7 @@ import { promisify } from "node:util";
 import { realpath, lstat, readFile, writeFile, rename, unlink, mkdir, readdir } from "node:fs/promises";
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
 const { workflow, step, every, title, skip } = T3;
@@ -73,9 +73,12 @@ function validateState(n,s) {
     throw new Error("Invalid work-item state");
   if (s.releaseVersion!==undefined && (!validVersion(s.releaseVersion) || s.group))
     throw new Error("Invalid release reservation");
+  const validCursors = value => s.group && value && typeof value==="object" && !Array.isArray(value) &&
+    s.group.members.every(m=>nonnegative(value[m.issueNumber]));
+  if (s.memberCursors!==undefined && !validCursors(s.memberCursors)) throw new Error("Invalid group reservation");
   if (s.group !== undefined) {
     const g=s.group;
-    if (!g || !nonempty(g.parentId) || !nonempty(g.scope) || !nonempty(g.parentFingerprint) ||
+    if (!g || (g.releaseVersion!==undefined && !validVersion(g.releaseVersion)) || !nonempty(g.parentId) || !nonempty(g.scope) || !nonempty(g.parentFingerprint) ||
         !Array.isArray(g.members) || g.members.length>8 || g.members[0]?.issueNumber!==n ||
         g.members[0]?.itemId!==s.itemId || g.members.some(m=>!validNumber(m?.issueNumber) ||
           !nonempty(m.itemId) || !nonempty(m.fingerprint) || !nonempty(m.status)) ||
@@ -98,7 +101,7 @@ function validateState(n,s) {
       !s.previousThreadIds.every(validThreadId))) throw new Error("Invalid thread history");
   if (s.pendingDelivery!==undefined) {
     const p=s.pendingDelivery, patch=p?.patch;
-    const validators={cursor:nonnegative,lastReminderAt:nonnegative,fingerprint:nonempty,prSeen:strings,quotaRecovery:validQuotaRecovery};
+    const validators={memberCursors:validCursors,cursor:nonnegative,lastReminderAt:nonnegative,fingerprint:nonempty,prSeen:strings,quotaRecovery:validQuotaRecovery};
     if (!p || !nonempty(p.key) || !patch || typeof patch!=="object" || Array.isArray(patch) ||
         !Object.keys(patch).length ||
         Object.entries(patch).some(([k,v])=>!Object.hasOwn(validators,k)||!validators[k](v)))
@@ -500,7 +503,7 @@ const itemFields = reg => `id isArchived
 ` : ""} fieldValueByName(name: "Status") {
   ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
 } content { ... on Issue {
-  id number state body author { login } editor { login } lastEditedAt
+  id number state title body author { login } editor { login } lastEditedAt
   ${policy(reg).epicDispatch || policy(reg).releaseTasks ? `stateReason parent { id } assignees(first:1) { totalCount }
     closedByPullRequestsReferences(first:1,includeClosedPrs:false) { totalCount }` : ""}
   repository { nameWithOwner } subIssues(first: 1) { totalCount }
@@ -916,9 +919,12 @@ function childRows(items, parent) {
   return items.filter(i => i.content?.parent?.id === parent.content.id)
     .sort((a,b) => a.content.number-b.content.number);
 }
+function memberKey(i) {
+  return [i.content.id,i.content.number,pointsOf(i),deliveryKey(i),
+    createHash("sha256").update(JSON.stringify([i.content.title,i.content.body])).digest("hex")];
+}
 function scopeKey(reg, parent, children) {
-  return JSON.stringify([reg.boardId,parent.content.id,children.map(i =>
-    [i.content.id,i.content.number,pointsOf(i),deliveryKey(i)])]);
+  return JSON.stringify([reg.boardId,parent.content.id,children.map(memberKey)]);
 }
 async function approvedScope(reg, parent, children) {
   const path = join(stateDir(reg.repo),"scopes",parent.content.number+".json");
@@ -940,7 +946,7 @@ function availableChild(reg,i) {
     i.content.assignees?.totalCount === 0 && i.content.closedByPullRequestsReferences?.totalCount === 0;
 }
 function groupMember(i) {
-  return {issueNumber:i.content.number,itemId:i.id,status:statusOf(i),fingerprint:fingerprint(i.deps)};
+  return {issueNumber:i.content.number,itemId:i.id,key:memberKey(i),status:statusOf(i),fingerprint:fingerprint(i.deps)};
 }
 function hasCycle(rows) {
   const edges = new Map(rows.map(i=>[i.content.id,i.deps.filter(d=>d.state==="OPEN").map(d=>d.id)]));
@@ -1034,6 +1040,59 @@ function activeParent(reg,items,parent,group) {
   if (group.releaseVersion) return uniqueRelease(reg,items,parent) && norm(statusOf(parent))===norm(p.blockedStatus);
   return [p.readyStatus,p.inProgressStatus].map(norm).includes(norm(statusOf(parent)));
 }
+// A running assignment owns its original members, independently of later sibling selections.
+function groupRows(reg,board,group) {
+  const parent=board.find(i=>i.id===group.parentId);
+  if (!activeParent(reg,board,parent,group)) return;
+  const rows=group.members.map(m=>board.find(i=>i.id===m.itemId));
+  if (rows.some((i,k)=>{
+    const m=group.members[k];
+    const key=m.key ?? JSON.parse(group.scope)[2].find(row=>row[1]===m.issueNumber);
+    return !key || !managedItem(reg,i) || i.content.parent?.id!==parent.content.id ||
+      i.content.number!==m.issueNumber || i.release?.text || i.content.subIssues?.totalCount!==0 ||
+      JSON.stringify(memberKey(i).slice(0,key.length))!==JSON.stringify(key);
+  })) return;
+  return rows;
+}
+async function resumeGroup(reg,board,state) {
+  const p=policy(reg), group=state.group;
+  const rows=groupRows(reg,board,group);
+  if (!rows || pendingProperties(reg,board)) return;
+  const request=rows.find(i=>norm(statusOf(i))===norm(p.readyStatus)) ??
+    rows.find(i=>norm(statusOf(i))===norm(p.blockedStatus));
+  if (!request || rows.some(i=>![p.readyStatus,p.blockedStatus,p.inProgressStatus,p.reviewStatus].map(norm).includes(norm(statusOf(i))))) return;
+  const parent=board.find(i=>i.id===group.parentId);
+  const gates=await dependencies(parent.content.id);
+  if (group.releaseVersion ? rows.some(i=>!gates.some(d=>d.id===i.content.id && d.state==="OPEN")) :
+      !gates.every(completed)) return;
+  const prior=new Set(), members=[];
+  for (const i of rows) {
+    const deps=await dependencies(i.content.id);
+    if (propertySection(i.content.body) || !deps.every(d=>completed(d) || (d.state==="OPEN" && prior.has(d.id)))) return;
+    if (norm(statusOf(i))===norm(p.blockedStatus) && !deps.some(completed)) return;
+    prior.add(i.content.id);
+    members.push(groupMember({...i,deps}));
+  }
+  return {...members[0],status:statusOf(request),resume:true,group:{...group,members},
+    fingerprint:JSON.stringify(members.map(m=>m.fingerprint))};
+}
+async function checkResume(reg,item,claimed=0) {
+  const board=await projectItems(reg);
+  const rows=groupRows(reg,board,item.group);
+  if (!rows || rows.some((i,k)=>norm(statusOf(i))!==norm(k<claimed?policy(reg).inProgressStatus:item.group.members[k].status))) return false;
+  // Evaluate the original request even when all requested transitions are already visible.
+  rows.forEach((i,k)=>{i.fieldValueByName={name:item.group.members[k].status};});
+  const fresh=await resumeGroup(reg,board,item);
+  return fresh?.fingerprint===item.fingerprint;
+}
+async function claimResume(reg,item) {
+  if (!item.group) return setInProgress(reg,item.itemId);
+  for (const [index,m] of item.group.members.entries()) {
+    if (index && !await checkResume(reg,item,index)) throw new Error("Group claim changed");
+    if (norm(m.status)!==norm(policy(reg).inProgressStatus)) await setInProgress(reg,m.itemId);
+  }
+  if (!await checkResume(reg,item,item.group.members.length)) throw new Error("Group claim changed");
+}
 async function checkGroup(reg,group,claimed=0) {
   const items = await projectItems(reg);
   const parent = items.find(i=>i.id===group.parentId);
@@ -1119,6 +1178,13 @@ async function eligibleItems(reg, reconciled = false, tracked = []) {
     } catch { return { error: { repository: reg.repo, issueNumber: item.content.number, error: "Dependency lookup failed" } }; }
   });
   const plans = policy(reg).epicDispatch ? await epicPlans(reg,items,tracked) : {eligible:[],errors:[]};
+  if (policy(reg).epicDispatch) for (const state of tracked) {
+    if (!state.group || state.phase!=="linked" || state.pendingDelivery || state.replacement) continue;
+    try {
+      const resume=await resumeGroup(reg,items,state);
+      if (resume) plans.eligible.push(resume);
+    } catch { plans.errors.push({repository:reg.repo,issueNumber:state.issueNumber,error:"Group dependency lookup failed"}); }
+  }
   plans.eligible.push(...results.flatMap(r => r.item ? [r.item] : []));
   plans.errors.push(...results.flatMap(r => r.error ? [r.error] : []));
   return plans;
@@ -1306,6 +1372,23 @@ async function assignmentComments(reg,state) {
 }
 const trustedHuman = (reg,c) => c.user?.type === "User" && reg.trust.commentAuthorIds.includes(c.user.id);
 const lastComment = comments => comments.at(-1)?.id ?? 0;
+async function assignmentBatch(reg,state,baseline=false) {
+  const comments=await assignmentComments(reg,state);
+  if (!state.group) return baseline ? {cursor:lastComment(comments)} : commentBatch(reg,comments,state.cursor);
+  const memberCursors={}, trusted=[];
+  for (const m of state.group.members) {
+    const n=m.issueNumber, rows=comments.filter(c=>c.member===n);
+    const previous=state.memberCursors?.[n] ?? state.cursor;
+    if (baseline) memberCursors[n]=lastComment(rows);
+    else {
+      const batch=commentBatch(reg,rows,previous);
+      const accepted=batch.trusted.slice(0,20-trusted.length);
+      trusted.push(...accepted);
+      memberCursors[n]=accepted.length===batch.trusted.length ? batch.cursor : accepted.at(-1)?.id ?? previous;
+    }
+  }
+  return {trusted,cursor:Math.max(...Object.values(memberCursors)),memberCursors};
+}
 function commentBatch(reg, comments, cursor) {
   const fresh = comments.filter(c => c.id > cursor);
   const trusted = fresh.filter(c => trustedHuman(reg,c)).slice(0,20);
@@ -1369,6 +1452,7 @@ function recordPreflightSkip(out, reg, n, value) {
   return value === skipPrefix + "Work item changed (WIP)" ? 1 : 0;
 }
 async function preflight(reg, item) {
+  if (item.resume) return await checkResume(reg,item) ? undefined : skipPrefix+"Group resume changed";
   if (item.group) return await checkGroup(reg,item.group) ? undefined : skipPrefix+"Epic group changed";
   // Expected eligibility drift is not an execution failure.
   // External failures and malformed metadata remain errors.
@@ -1406,18 +1490,18 @@ function launch(reg,item,tickId) {
     if (yield* io(() => branchConflict(reg,branch), "Dispatch branch collision check"))
       return "branch-collision";
     // Baseline existing discussion; the first brief reads it in full.
-    const cursor = yield* io(async () => lastComment(await assignmentComments(reg,item)), "Dispatch issue comments");
+    const baseline = yield* io(() => assignmentBatch(reg,item,true), "Dispatch issue comments");
     const prepared = yield* io(async () => {
       const threads = await listThreads(reg);
       const title = launchTitle(reg,n,tickId);
       if (!Array.isArray(threads)) throw new Error("Invalid thread list");
       if (threads.some(t => t.title === title)) throw new Error("Thread title already exists");
-      return { title, cursor, at: Date.now() };
+      return { title, at: Date.now() };
     }, "Dispatch thread discovery");
     // Reserve BEFORE claim/launch. If the process dies after either side effect,
     // reconciliation looks up this exact title. Never blindly launch again.
     const reservation = { issueNumber:n, itemId:item.itemId, boardId:reg.boardId,
-      title:prepared.title, branch, cursor:prepared.cursor, launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
+      title:prepared.title, branch, cursor:baseline.cursor,...(item.group?{memberCursors:baseline.memberCursors}:{}), launchedAt:prepared.at, lastReminderAt:prepared.at, prSeen:[],
       ...(item.releaseVersion ? {releaseVersion:item.releaseVersion} : {}),
       ...(item.group ? {group:item.group} : {}),
       fingerprint:item.fingerprint, phase:"launch-pending" };
@@ -1454,9 +1538,10 @@ function launch(reg,item,tickId) {
 }
 async function activateEpic(reg,group) {
   if (group.releaseVersion) return;
-  const parent = await readItem(reg,group.parentId);
-  if (managedItem(reg,parent) && norm(statusOf(parent))===norm(policy(reg).readyStatus) &&
-      await checkGroup(reg,group,group.members.length)) await setInProgress(reg,parent.id);
+  const board=await projectItems(reg);
+  const parent=board.find(i=>i.id===group.parentId);
+  if (parent && norm(statusOf(parent))===norm(policy(reg).readyStatus) && groupRows(reg,board,group) &&
+      (await dependencies(parent.content.id)).every(completed)) await setInProgress(reg,parent.id);
 }
 function recoverLaunch(reg,state) {
   return Effect.gen(function* () {
@@ -1502,7 +1587,7 @@ function deliver(reg,state,event,claimItem = null) {
         yield* io(()=>writeState(reg.repo,n,linked),"Release unsent reservation");
         return rechecked;
       }
-      yield* io(() => setInProgress(reg,claimItem.itemId), "Resume board claim");
+      yield* io(() => claimResume(reg,claimItem), "Resume board claim");
     }
     let sendable, stillDue;
     try {
@@ -1556,16 +1641,19 @@ function cleanupClosed(reg,state) {
   return Effect.gen(function* () {
     const n=state.issueNumber;
     const readIssue=async()=>{
-      try { return await gh(["issue","view",String(n),"--repo",reg.repo,"--json","number,state"]); }
-      catch(e) {
-        // GitHub may conceal access. Missing is not proof of deletion.
-        if(e instanceof SyncError && e.message==="gh command failed (not found)")return null;
-        throw e;
+      for (const m of membersOf(state)) {
+        try {
+          const issue=await gh(["issue","view",String(m.issueNumber),"--repo",reg.repo,"--json","number,state,stateReason"]);
+          if (issue.number!==m.issueNumber || issue.state!=="CLOSED" ||
+              (state.group && !completed(issue))) return "inactive";
+        } catch(e) {
+          if(e instanceof SyncError && e.message==="gh command failed (not found)")return "issue-unavailable";
+          throw e;
+        }
       }
     };
     const issue=yield* io(readIssue,"Verify issue closure");
-    if(issue===null)return "issue-unavailable";
-    if(issue.state!=="CLOSED"||issue.number!==n) return "inactive";
+    if(issue)return issue;
     const t=(yield* io(()=>readThread(reg,state.threadId),"Verify thread quiescence")).thread;
     if(!["idle","completed","failed","cancelled","interrupted"].includes(t.status) ||
        t.activeRunId || t.pendingRequestCount!==0 || t.blockedOnThreadWait ||
@@ -1574,10 +1662,9 @@ function cleanupClosed(reg,state) {
        t.linkedPullRequest?.watching || (t.openPullRequestCount??0)>0 ||
        (t.linkedPullRequest && t.openPullRequestCount===undefined)) return "inactive";
     const latest=yield* io(readIssue,"Recheck issue closure");
-    if(latest===null)return "issue-unavailable";
-    if(latest.state!=="CLOSED"||latest.number!==n) return "inactive";
+    if(latest)return latest;
     const prior=yield* io(()=>readState(reg.repo,n),"Read state before cleanup");
-    if(!prior || prior.phase!=="linked" || prior.pendingDelivery || prior.threadId!==state.threadId)
+    if(!prior || prior.phase!=="linked" || prior.pendingDelivery || prior.replacement || prior.threadId!==state.threadId)
       return "inactive";
     yield* io(()=>deleteState(reg.repo,n),"Clean closed work-item state");
     return "state-cleaned";
@@ -1680,7 +1767,7 @@ function redispatch(reg,state,item,t,tickId) {
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Release changed source reservation");
       return "replacement-deferred:threadChanged";
     }
-    yield* io(()=>setInProgress(reg,item.itemId),"Redispatch board claim");
+    yield* io(()=>claimResume(reg,item),"Redispatch board claim");
     const last=(yield* io(()=>readThread(reg,state.threadId),"Final settled thread check")).thread;
     if(!replaceable(last,state)||last.worktreePath!==t.worktreePath||last.projectId!==t.projectId||
         !(yield* io(()=>activeRecoveryItem(reg,state),"Verify replacement board claim")))return replacementRequired("postClaimGuardChanged");
@@ -1688,7 +1775,7 @@ function redispatch(reg,state,item,t,tickId) {
       return replacementRequired("postClaimGuardChanged");
     const release=state.releaseVersion
       ? yield* io(()=>releaseRefs(reg,state.releaseVersion),"Verify replacement release tags") : null;
-    const message=briefFor(reg,state.issueNumber,{release})+
+    const message=briefFor(reg,state.issueNumber,{release,group:state.group})+
       "\n\nPrevious worktree: "+JSON.stringify(sourcePath)+
       ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.";
     const threadId=yield* io(async()=>{
@@ -1700,7 +1787,7 @@ function redispatch(reg,state,item,t,tickId) {
     return yield* adoptReplacement(reg,reservation,next);
   });
 }
-function reconcile(reg,state,item,eligible,allowResume,tickId) {
+function reconcile(reg,state,item,eligible,allowResume,tickId,snapshot) {
   return Effect.gen(function* () {
     // A durable step may replay with an old board snapshot and old mapping.
     // Read the authoritative cell again before any external write.
@@ -1709,31 +1796,37 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     if (!state || state.boardId !== reg.boardId) return "mapping-recovery-required";
     if (state.phase === "launch-pending") return yield* recoverLaunch(reg,state);
     if (state.phase !== "linked" || !validThreadId(state.threadId)) return "mapping-recovery-required";
-    if (state.group) {
-      if (!policy(reg).epicDispatch) return "mapping-recovery-required";
-      const board = yield* io(()=>projectItems(reg),"Verify group membership");
-      const members = state.group.members.map(m=>board.find(i=>i.id===m.itemId));
-      if (members.some(i=>!i?.content)) return "mapping-recovery-required";
-      if (members.every(i=>completed(i.content))) return yield* cleanupClosed(reg,state);
-      const parent = board.find(i=>i.id===state.group.parentId);
-      if (!activeParent(reg,board,parent,state.group) ||
-          scopeKey(reg,parent,childRows(board,parent))!==state.group.scope) return "mapping-recovery-required";
-      if (members.some((i,k)=>!managedItem(reg,i) || i.content.number!==state.group.members[k].issueNumber ||
-          !isWip(reg,statusOf(i)))) return "mapping-recovery-required";
-      if (norm(statusOf(parent))===norm(policy(reg).readyStatus))
-        yield* io(()=>activateEpic(reg,state.group),"Reconcile Epic activation");
-    }
     if (state.pendingDelivery) return yield* recoverDelivery(reg,state);
     if (state.replacement) return yield* recoverReplacement(reg,state);
-    if (!item || item.id !== state.itemId || item.isArchived || item.content?.state==="CLOSED")
-      return yield* cleanupClosed(reg,state);
-    item = yield* io(() => readItem(reg,state.itemId), "Read tracked board item");
-    if (item.isArchived || item.content?.state==="CLOSED") return yield* cleanupClosed(reg,state);
-    if (!managedItem(reg,item) || item.content.number !== state.issueNumber) return "inactive";
-    if ((item.release?.text || undefined)!==state.releaseVersion || (state.releaseVersion && !policy(reg).releaseTasks))
-      return "mapping-recovery-required";
-    const status = statusOf(item);
-    if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";
+    let status;
+    if (state.group) {
+      const p=policy(reg);
+      if (!p.epicDispatch) return "mapping-recovery-required";
+      const board=snapshot ?? (yield* io(()=>projectItems(reg),"Verify group membership"));
+      const members=state.group.members.map(m=>board.find(i=>i.id===m.itemId));
+      if (members.some((i,k)=>!i?.content || i.content.number!==state.group.members[k].issueNumber ||
+          norm(i.content.repository.nameWithOwner)!==norm(reg.repo))) return "mapping-recovery-required";
+      if (members.every(i=>completed(i.content))) return yield* cleanupClosed(reg,state);
+      const open=members.filter(i=>!completed(i.content));
+      const remaining={...state.group,members:state.group.members.filter((m,k)=>!completed(members[k].content))};
+      if (!groupRows(reg,board,remaining) ||
+          open.some(i=>![p.readyStatus,p.blockedStatus,p.inProgressStatus,p.reviewStatus].map(norm).includes(norm(statusOf(i)))))
+        return "mapping-recovery-required";
+      const parent=board.find(i=>i.id===state.group.parentId);
+      if (norm(statusOf(parent))===norm(p.readyStatus))
+        yield* io(()=>activateEpic(reg,remaining),"Reconcile Epic activation");
+      status=eligible?.status ?? statusOf(open.find(i=>!isWip(reg,statusOf(i))) ?? open[0]);
+    } else {
+      if (!item || item.id!==state.itemId || item.isArchived || item.content?.state==="CLOSED")
+        return yield* cleanupClosed(reg,state);
+      item=yield* io(()=>readItem(reg,state.itemId),"Read tracked board item");
+      if (item.isArchived || item.content?.state==="CLOSED") return yield* cleanupClosed(reg,state);
+      if (!managedItem(reg,item) || item.content.number!==state.issueNumber) return "inactive";
+      if ((item.release?.text || undefined)!==state.releaseVersion || (state.releaseVersion && !policy(reg).releaseTasks))
+        return "mapping-recovery-required";
+      status=statusOf(item);
+      if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";
+    }
     const observation=yield* io(()=>readThread(reg,state.threadId),"Read tracked thread");
     const t=observation.thread;
     if(t.settled&&eligible&&allowResume&&norm(status)===norm(policy(reg).readyStatus))
@@ -1756,7 +1849,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     // undelivered remarks; advance their cursors only after acknowledgement.
     const now = yield* io(async () => Date.now());
     if (eligible && allowResume && canSend(t) && norm(status) === norm(eligible.status) &&
-        (norm(status) !== norm(policy(reg).blockedStatus) || state.fingerprint !== eligible.fingerprint)) {
+        (norm(status) !== norm(policy(reg).blockedStatus) || state.group || state.fingerprint !== eligible.fingerprint)) {
       const release=state.releaseVersion
         ? yield* io(()=>releaseRefs(reg,state.releaseVersion),"Reconcile release tags") : null;
       return yield* deliver(reg,state,{kind:"resumed",key:"resume-" + tickId,
@@ -1766,20 +1859,22 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     let batch = {trusted: [], cursor: state.cursor}, feedbackError, deferredFeedback;
     try {
       if (policy(reg).routeIssueFeedback)
-        batch = yield* io(async () => commentBatch(reg,await assignmentComments(reg,state),state.cursor), "Read issue feedback");
+        batch = yield* io(() => assignmentBatch(reg,state), "Read issue feedback");
     } catch (error) {
       feedbackError = error;
     }
+    const cursors={cursor:batch.cursor,...(batch.memberCursors?{memberCursors:batch.memberCursors}:{})};
     if (batch.trusted.length) {
       if(t.settled)return feedbackDeferred(t);
       const links = batch.trusted.map(c => issueUrl(reg.repo,c.member ?? state.issueNumber) + "#issuecomment-" + c.id);
-      const result = yield* deliver(reg,state,{kind:"comments",key:"comments-" + batch.cursor,
-        patch:{cursor:batch.cursor,lastReminderAt:now},
+      const result = yield* deliver(reg,state,{kind:"comments",key:"comments-" + (state.group?batch.trusted.at(-1).id:batch.cursor),
+        patch:{...cursors,lastReminderAt:now},
         message:"New issue feedback:\n" + links.join("\n")});
       if (!isFeedbackDeferred(result)) return result;
       deferredFeedback = result;
-    } else if (batch.cursor !== state.cursor) {
-      state = {...state,cursor:batch.cursor};
+    } else if (batch.cursor!==state.cursor || (batch.memberCursors &&
+        JSON.stringify(batch.memberCursors)!==JSON.stringify(state.memberCursors))) {
+      state={...state,...cursors};
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Persist comment cursor");
     }
     let feedback = [];
@@ -1931,8 +2026,10 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     }
     for(const s of tracked) {
       const item=items.find(i=>i.id===s.itemId), ready=eligible.find(i=>i.issueNumber===s.issueNumber);
+      const counted=!!s.group && s.group.members.some(m=>items.some(i=>i.id===m.itemId && managedItem(reg,i) &&
+        (norm(statusOf(i))===norm(policy(reg).inProgressStatus) || (!policy(reg).maxReviewWip && isWip(reg,statusOf(i))))));
       const result=yield* step.try("route-"+reg.repo+"-"+s.issueNumber,{returns:Str},
-        reconcile(reg,s,item,ready,canDispatch(),run.id));
+        reconcile(reg,s,item,ready,canDispatch() || counted,run.id,items));
       if(result.outcome!=="done") {
         // A resume may have changed status even without a send acknowledgement.
         if(ready&&canDispatch()) consume();
@@ -1940,7 +2037,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
       } else if(isPreflightSkip(result.value)) {
         consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
       } else if(result.value==="resumed"||result.value==="redispatched") {
-        if(ready&&!s.replacement)consume();
+        if(ready&&!s.replacement&&!counted)consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,...(ready?{from:ready.status}:{}),event:result.value});
       } else if(result.value==="reminded-feedback-deferred") {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,event:"reminded",error:"Feedback read failed; retry on next tick"});

@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import vm from "node:vm";
 import { isAbsolute, dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 const source = readFileSync(new URL("../work-item-dispatcher.ts", import.meta.url), "utf8")
   .replace(/^import .*;\n/gm, "");
@@ -245,7 +245,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else value = { data: { node: { closed: false, items: {
         pageInfo, nodes: [...statuses.keys()].map(item),
       } } } };
-    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);if(issueReadFailures.has(number))throw Error(issueReadFailures.get(number));value={number,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
+    } else if (args[0] === "issue" && args[1] === "view") {const number=Number(args[2]);if(issueReadFailures.has(number))throw Error(issueReadFailures.get(number));value={number,stateReason:issue(number).stateReason,state:closedIssues.has(number)?"CLOSED":"OPEN"};}
     else if (args[0] === "api" && args.includes("--slurp")) {
       if(failComments || (failPrFeedback && !args.at(-1).startsWith("repos/"+repo+"/issues/"+n+"/comments?"))) throw Error("HTTP 403 private-token");
       const match=/issues\/(\d+)\/comments/.exec(args.at(-1));
@@ -257,7 +257,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   };
   const ctx = vm.createContext({ T3, Effect, Schema,
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
-    URL, fileURLToPath, isAbsolute, dirname, join, randomUUID, mkdir, readdir, writeFile, unlink,
+    URL, fileURLToPath, isAbsolute, dirname, join, createHash, randomUUID, mkdir, readdir, writeFile, unlink,
     rename: async (from,to)=>{
       if(failStateRename && to.includes("/state/")) throw Error("state rename failed");
       return rename(from,to);
@@ -1705,4 +1705,67 @@ test("oversized Ready work and cyclic Epic parents cannot launch",async()=>{
   const result=await s.tick("loop");
   assert.ok(result.some(r=>r.error==="Cyclic Epic dependencies"));
   assert.equal(s.started.length,0);
+});
+
+test("sibling changes preserve active group feedback and independent member cursors",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.child(46,2);
+  s.addComment(102,10101,"User",44);
+  await s.tick("later");
+  s.addComment(101,10101,"User",43);
+  await s.tick("earlier");
+  assert.equal(s.sent.length,2);
+  assert.equal(s.started.length,1);
+  assert.match(JSON.stringify(s.sent[1]),/issues\/43#issuecomment-101/);
+});
+
+test("a blocked secondary member resumes the same group within its existing WIP slot",async()=>{
+  const s=epicFixture({maxWip:1});
+  await s.tick("launch");
+  s.setStatus(44,"Blocked");
+  s.setDeps(44,[open("issue43"),open("external")]);
+  await assert.rejects(s.tick("wait"),/SKIP/);
+  s.setDeps(44,[open("issue43"),completed("external")]);
+  await s.tick("resume");
+  assert.equal(s.status(44),"In Progress");
+  assert.equal(s.sent.length,1);
+  assert.equal(s.started.length,1);
+});
+
+test("settled group redispatch restores every member in one replacement brief",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.threads.get("thread1").settled=true;
+  s.setStatus(43,"Ready");
+  s.setStatus(44,"Ready");
+  await s.tick("replace");
+  assert.equal(s.status(44),"In Progress");
+  assert.match(s.started[1].args[3],/issues\/43, .*issues\/44/);
+  assert.equal(s.state(43).threadId,"thread2");
+});
+
+test("staggered completion retains routing and recovers pending delivery before cleanup",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.closeIssue(43);
+  s.addComment(55,10101,"User",44);
+  s.loseSend(false);
+  await s.tick("feedback");
+  assert.ok(s.state(43).pendingDelivery);
+  s.closeIssue(44);
+  await s.tick("recover");
+  assert.equal(s.state(43).memberCursors[44],55);
+  await s.tick("cleanup");
+  assert.equal(s.state(43),undefined);
+});
+
+test("activation retries tolerate assignment and draft PRs",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.setStatus(42,"Ready");
+  s.assigned.add(43);
+  s.linked.add(44);
+  await s.tick("retry").catch(e=>assert.match(e.message,/SKIP/));
+  assert.equal(s.status(42),"In Progress");
 });
