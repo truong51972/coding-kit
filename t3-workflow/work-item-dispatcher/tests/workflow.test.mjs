@@ -1907,3 +1907,53 @@ test("empty typed Epics, oversized tasks and canceled blockers report actionable
     assert.ok(rows.some(row=>row.error?.includes(reason)));
   assert.equal(s.started.length,0);
 });
+
+test("custom board names and project scale are validated and used",async()=>{
+  const s=epicFixture({storyPointScale:[2,3,4,5],board:{
+    estimateField:"Points",deliveryGroupField:"Ship together",releaseVersionField:"RC target"}});
+  s.mockEnv.T3_DISPATCH_RELEASE_REPOS=s.repo;
+  s.estimates.set(43,4);
+  await s.tick("custom");
+  const queries=JSON.stringify(s.commands);
+  for(const name of ["Points","Ship together","RC target"])assert.ok(queries.includes(name));
+  assert.equal(s.state(43).group.members.length,2);
+  for(const scale of [[],[0],[1,1],[9]])assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,storyPointScale:scale}));
+});
+
+test("closed group recovers an unacknowledged replacement before checking quiescence",async()=>{
+  const s=epicFixture();
+  await s.tick("launch");
+  s.threads.get("thread1").settled=true;
+  s.setStatus(43,"Ready");
+  s.loseStart();
+  await s.tick("lost");
+  assert.ok(s.state(43).replacement);
+  s.closeIssue(43);
+  s.closeIssue(44);
+  s.threads.get("thread2").status="running";
+  await s.tick("recover");
+  assert.equal(s.state(43).threadId,"thread2");
+  await assert.rejects(s.tick("busy"),/SKIP/);
+  assert.ok(s.state(43));
+});
+
+test("invalid group release metadata fails closed",async()=>{
+  const s=epicFixture();
+  await s.tick("claim");
+  const state=s.state(43);
+  state.group.releaseVersion="1.0.0";
+  s.setState(43,state);
+  await assert.rejects(s.api.readState(s.repo,43),/Invalid group reservation/);
+});
+
+test("changing an active estimate blocks reselection and dispatch of new siblings",async()=>{
+  const s=epicFixture();
+  await s.tick("first");
+  s.child(46,1);
+  s.estimates.set(44,1);
+  s.setStatus(42,"Ready");
+  s.updated.set(42,"2026-02-01T00:00:00Z");
+  const rows=await s.tick("change");
+  assert.ok(rows.some(r=>r.error==="mapping-recovery-required"));
+  assert.equal(s.started.length,1);
+});

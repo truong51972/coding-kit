@@ -334,7 +334,7 @@ function validQuotaRecovery(r) {
     (r.phase!=="pending" || (nonempty(r.profile) && (()=>{try{parseProfile(r.profile);return true}catch{return false}})()));
 }
 function resolveRepositoryConfig(value) {
-  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "maxReleaseCandidates", "epicDispatch", "maxReviewWip", "targetStoryPoints", "maxStoryPoints", "board", "events", "routing"]);
+  const c = exactKeys(value, ["$schema", "enabled", "provider", "maxWip", "storyPointScale", "maxReleaseCandidates", "epicDispatch", "maxReviewWip", "targetStoryPoints", "maxStoryPoints", "board", "events", "routing"]);
   if ((c.$schema !== undefined && (typeof c.$schema !== "string" || !c.$schema.trim())) ||
       typeof c.enabled !== "boolean" ||
       (c.provider !== undefined && c.provider !== "github"))
@@ -367,9 +367,13 @@ function resolveRepositoryConfig(value) {
   if (!Array.isArray(profiles)||profiles.length>16) throw new Error("Invalid routing profiles");
   const profileKeys=profiles.map(v=>profileKey(parseProfile(v)));
   if(new Set(profileKeys).size!==profileKeys.length) throw new Error("Duplicate routing model");
+  const storyPointScale=c.storyPointScale===undefined ? [1,2,3,5,8] : c.storyPointScale;
+  if (!Array.isArray(storyPointScale) || !storyPointScale.length ||
+      storyPointScale.some(n=>!validNumber(n) || n>8) || new Set(storyPointScale).size!==storyPointScale.length)
+    throw new Error("Invalid workflow configuration");
   const epicDispatch = boolean(c.epicDispatch,false);
   const p = {
-    profiles, epicDispatch,
+    profiles, epicDispatch, storyPointScale,
     maxReleaseCandidates: bounded(c.maxReleaseCandidates,0,0,1000),
     maxReviewWip: bounded(c.maxReviewWip, epicDispatch ? 5 : 0, 0, 1000),
     targetStoryPoints: bounded(c.targetStoryPoints,Math.min(5,c.maxStoryPoints??8),1,8),
@@ -390,7 +394,8 @@ function resolveRepositoryConfig(value) {
       ? bounded(events.idleReminderHours, 0, 0, 720) * 60 * 60 * 1000
       : bounded(events.idleReminderMinutes, 10, 0, 43200) * 60 * 1000,
   };
-  if (p.targetStoryPoints>p.maxStoryPoints) throw new Error("Invalid workflow configuration");
+  if (new Set([p.estimateField,p.deliveryGroupField,p.releaseVersionField,p.priorityField,"Status"].map(norm)).size!==5 ||
+      !p.storyPointScale.some(n=>n<=p.maxStoryPoints) || p.targetStoryPoints>p.maxStoryPoints) throw new Error("Invalid workflow configuration");
   if (new Set([p.backlogStatus,p.readyStatus,p.inProgressStatus,p.reviewStatus,p.blockedStatus].map(norm)).size !== 5)
     throw new Error("Duplicate workflow status");
   return { enabled: c.enabled, boardId: label(board.id, undefined), policy: p };
@@ -514,7 +519,7 @@ const itemFields = reg => `id isArchived
   fieldValueByName(name: "Status") {
   ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
 } content { ... on Issue {
-  id number state title body author { login } editor { login } lastEditedAt
+  id number state createdAt title body author { login } editor { login } lastEditedAt
   ${policy(reg).epicDispatch || policy(reg).releaseTasks ? `stateReason issueType { name } parent { id } assignees(first:1) { totalCount }
     closedByPullRequestsReferences(first:1,includeClosedPrs:false) { totalCount }` : ""}
   repository { nameWithOwner } subIssues(first: 1) { totalCount }
@@ -530,7 +535,7 @@ function planningItem(reg, item) {
 }
 function dispatchableEstimate(reg,item) {
   const points=item.estimate?.number;
-  return [1,2,3,5,8].includes(points) && points<=policy(reg).maxStoryPoints;
+  return policy(reg).storyPointScale.includes(points) && points<=policy(reg).maxStoryPoints;
 }
 function candidate(reg, item) {
   if (!planningItem(reg,item) || norm(statusOf(item))===norm(policy(reg).backlogStatus)) return false;
@@ -943,7 +948,7 @@ function countWork(reg, items, tracked) {
   const active = new Set(), reviews = new Set();
   for (const i of items) {
     if (!managedItem(reg,i) || !isWip(reg,statusOf(i))) continue;
-    if (p.epicDispatch && i.content.subIssues?.totalCount > 0 && !i.release?.text) continue;
+    if (p.epicDispatch && !p.missingDelegation && i.content.subIssues?.totalCount > 0 && !i.release?.text) continue;
     const key = groups.get(i.id) ?? i.id;
     if (p.maxReviewWip && norm(statusOf(i)) === norm(p.reviewStatus)) reviews.add(key);
     else active.add(key);
@@ -995,8 +1000,8 @@ async function approvedScope(reg, parent, children) {
   const key = scopeKey(reg,parent,children);
   const ready = norm(statusOf(parent))===norm(policy(reg).readyStatus);
   const selectedAt = parent.fieldValueByName.updatedAt;
-  if (ready && children.some(i=>i.content.lastEditedAt &&
-      !(Date.parse(i.content.lastEditedAt)<=Date.parse(selectedAt)))) return false;
+  if (ready && children.some(i=>[i.content.createdAt,i.content.lastEditedAt].some(at=>
+      at && !(Date.parse(at)<=Date.parse(selectedAt))))) return false;
   try {
     const previous = JSON.parse(await readFile(path,"utf8"));
     if (!ready || !selectedAt || previous.selectedAt===selectedAt) return previous.key===key;
@@ -1044,6 +1049,10 @@ async function epicPlans(reg,items,tracked,approved) {
     try {
       const releaseVersion=parent.release?.text;
       const children = childRows(items,parent);
+      if (releaseVersion && p.maxReleaseCandidates) {
+        const refs=await releaseCheck(reg,releaseVersion);
+        if (refs.skip) { report(refs.skip.slice(skipPrefix.length)); continue; }
+      }
       const invalid=children.filter(i=>managedItem(reg,i) && !dispatchableEstimate(reg,i));
       if (!releaseVersion && invalid.length) {
         for (const i of invalid) report("Refine Estimate for #"+i.content.number);
@@ -1124,7 +1133,7 @@ function groupRows(reg,board,group) {
   if (rows.some((i,k)=>{
     const m=group.members[k];
     const key=m.key ?? JSON.parse(group.scope)[2].find(row=>row[1]===m.issueNumber);
-    return !key || !managedItem(reg,i) || i.content.parent?.id!==parent.content.id ||
+    return !Array.isArray(key) || ![4,5].includes(key.length) || !managedItem(reg,i) || i.content.parent?.id!==parent.content.id ||
       i.content.number!==m.issueNumber || i.release?.text || i.content.subIssues?.totalCount!==0 ||
       JSON.stringify(memberKey(i).slice(0,key.length))!==JSON.stringify(key);
   })) return;
@@ -1138,8 +1147,9 @@ async function resumeGroup(reg,board,state) {
     rows.find(i=>norm(statusOf(i))===norm(p.blockedStatus));
   if (!request || rows.some(i=>![p.readyStatus,p.blockedStatus,p.inProgressStatus,p.reviewStatus].map(norm).includes(norm(statusOf(i))))) return;
   const parent=board.find(i=>i.id===group.parentId);
+  if (propertySection(parent.content.body)) return;
   const gates=await dependencies(parent.content.id);
-  if (group.releaseVersion ? rows.some(i=>!gates.some(d=>d.id===i.content.id && d.state==="OPEN")) :
+  if (group.releaseVersion ? rows.some(i=>!trustedPropertySource(reg,i.content) || !gates.some(d=>d.id===i.content.id && d.state==="OPEN")) :
       !gates.every(completed)) return;
   const prior=new Set(), members=[];
   for (const i of rows) {
@@ -1411,7 +1421,15 @@ function sameProfile(a,b) {
 function nativeProfileArgs(p) {
   return ["--provider",p.instanceId,"--model",p.model,...p.options.flatMap(o=>["--option",o.id+"="+o.value])];
 }
+async function groupRecoveryAllowed(reg,state,inProgressOnly) {
+  const board=await projectItems(reg);
+  const rows=groupRows(reg,board,state.group);
+  return !!rows && rows.every(i=>inProgressOnly
+    ? norm(statusOf(i))===norm(policy(reg).inProgressStatus)
+    : isWip(reg,statusOf(i)));
+}
 async function activeRecoveryItem(reg,state) {
+  if (state.group) return groupRecoveryAllowed(reg,state,false);
   const item=await readItem(reg,state.itemId);
   return managedItem(reg,item)&&item.content.number===state.issueNumber&&isWip(reg,statusOf(item));
 }
@@ -1470,6 +1488,7 @@ function dueRecovery(reg,state,t,now) {
     now - Math.max(updated,state.lastReminderAt) >= policy(reg).reminderMs;
 }
 async function recoveryItemInProgress(reg,state) {
+  if (state.group) return groupRecoveryAllowed(reg,state,true);
   const item = await readItem(reg,state.itemId);
   return managedItem(reg,item) && item.content.number === state.issueNumber &&
     norm(statusOf(item)) === norm(policy(reg).inProgressStatus);
@@ -1663,7 +1682,7 @@ async function activateEpic(reg,group) {
   const parent=await readItem(reg,group.parentId);
   if (norm(statusOf(parent))!==norm(policy(reg).readyStatus)) return;
   const board=[parent,...await mapReads(group.members,m=>readItem(reg,m.itemId))];
-  if (groupRows(reg,board,group) &&
+  if (!propertySection(parent.content.body) && groupRows(reg,board,group) &&
       (await dependencies(parent.content.id)).every(completed)) await setInProgress(reg,parent.id);
 }
 function recoverLaunch(reg,state) {
@@ -2174,7 +2193,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
         reconcile(reg,s,item,ready,canDispatch() || counted,run.id,items));
       if(result.outcome!=="done") {
         // A resume may have changed status even without a send acknowledgement.
-        if(ready&&canDispatch()) consume();
+        if(ready&&canDispatch()&&!counted) consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"Thread coordination failed; inspect persistent mapping"});
       } else if(isPreflightSkip(result.value)) {
         consume(recordPreflightSkip(out,reg,s.issueNumber,result.value));
@@ -2192,7 +2211,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"feedback",
           reason:"Thread not sendable; feedback retained for next tick",blockingReasons:deferredReasons(result.value)});
       else if(result.value.startsWith("replacement-deferred:")) {
-        if(result.value==="replacement-deferred:workspacePreparing"&&ready&&!s.replacement)consume();
+        if(result.value==="replacement-deferred:workspacePreparing"&&ready&&!s.replacement&&!counted)consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"redispatch",
           blockingReasons:deferredReasons(result.value)});
       }
@@ -2200,7 +2219,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
         out.push({repository:reg.repo,issueNumber:s.issueNumber,deferred:"issue-unavailable",
           reason:"Issue missing or inaccessible; mapping retained pending owner verification"});
       else if(result.value.startsWith("replacement-recovery-required:")) {
-        if(["replacement-recovery-required:postClaimGuardChanged","replacement-recovery-required:replacementIdentityMismatch"].includes(result.value)&&ready&&!s.replacement)consume();
+        if(["replacement-recovery-required:postClaimGuardChanged","replacement-recovery-required:replacementIdentityMismatch"].includes(result.value)&&ready&&!s.replacement&&!counted)consume();
         out.push({repository:reg.repo,issueNumber:s.issueNumber,error:"replacement-recovery-required",
           blockingReasons:deferredReasons(result.value)});
       } else if(result.value.endsWith("recovery-required"))

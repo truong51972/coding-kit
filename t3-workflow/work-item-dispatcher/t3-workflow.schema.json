@@ -21,6 +21,14 @@
       "maximum": 1000,
       "default": 3
     },
+    "storyPointScale": {
+      "type": "array",
+      "items": { "type": "integer", "minimum": 1, "maximum": 8 },
+      "minItems": 1,
+      "uniqueItems": true,
+      "default": [1, 2, 3, 5, 8],
+      "description": "Allowed implementation estimates within the dispatcher point limit."
+    },
     "maxReleaseCandidates": { "type": "integer", "minimum": 0, "maximum": 1000, "default": 0, "description": "Pause automatic release dispatch at this RC number. Zero uses project procedures only." },
     "epicDispatch": { "type": "boolean", "description": "Select leaf work through host-approved Epic parents.", "default": false },
     "maxReviewWip": { "type": "integer", "description": "Separate review capacity. Zero shares implementation capacity.", "minimum": 0, "maximum": 1000 },
