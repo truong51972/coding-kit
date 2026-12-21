@@ -498,7 +498,7 @@ const itemFields = reg => `id isArchived
   delivery: fieldValueByName(name:"Delivery group") { ... on ProjectV2ItemFieldTextValue { text } }
   priority: fieldValueByName(name:${JSON.stringify(policy(reg).priorityField)}) { ... on ProjectV2ItemFieldSingleSelectValue { name } }
 ` : ""} fieldValueByName(name: "Status") {
-  ... on ProjectV2ItemFieldSingleSelectValue { name }
+  ... on ProjectV2ItemFieldSingleSelectValue { name updatedAt }
 } content { ... on Issue {
   id number state body author { login } editor { login } lastEditedAt
   ${policy(reg).epicDispatch || policy(reg).releaseTasks ? `stateReason parent { id } assignees(first:1) { totalCount }
@@ -514,14 +514,17 @@ function planningItem(reg, item) {
   return managedItem(reg, item) &&
     [policy(reg).backlogStatus, policy(reg).readyStatus, policy(reg).blockedStatus].map(norm).includes(norm(item.fieldValueByName?.name));
 }
+function dispatchableEstimate(reg,item) {
+  const points=item.estimate?.number;
+  return [1,2,3,5,8].includes(points) && points<=policy(reg).maxStoryPoints;
+}
 function candidate(reg, item) {
-  if (item?.release?.text) return planningItem(reg,item) && policy(reg).releaseTasks &&
-    validVersion(item.release.text) && !item.content.parent &&
-    item.content.closedByPullRequestsReferences?.totalCount===0 &&
-    norm(statusOf(item))!==norm(policy(reg).backlogStatus);
-  return planningItem(reg, item) && !(policy(reg).epicDispatch && item.content.parent) &&
-    norm(item.fieldValueByName?.name) !== norm(policy(reg).backlogStatus) &&
-    item.content.subIssues?.totalCount === 0;
+  if (!planningItem(reg,item) || norm(statusOf(item))===norm(policy(reg).backlogStatus)) return false;
+  if (item.release?.text) return policy(reg).releaseTasks && validVersion(item.release.text) &&
+    !item.content.parent && item.content.closedByPullRequestsReferences?.totalCount===0;
+  if (policy(reg).epicDispatch && (item.content.parent ||
+      (item.estimate?.number!=null && !dispatchableEstimate(reg,item)))) return false;
+  return item.content.subIssues?.totalCount===0;
 }
 async function projectItems(reg) {
   return await pages(async after => {
@@ -869,7 +872,9 @@ const orderByPriority = (a,b) => {
 // Build one topologically ordered group at a time. Only a shared, explicitly
 // assigned delivery key permits satisfying a prerequisite inside the change.
 function planGroups(rows, p) {
-  const remaining = rows.slice().sort(orderByPriority);
+  const prerequisites = new Set(rows.flatMap(i=>i.deps.filter(d=>d.state==="OPEN").map(d=>d.id)));
+  const remaining = rows.slice().sort((a,b) =>
+    Number(prerequisites.has(b.content.id))-Number(prerequisites.has(a.content.id)) || orderByPriority(a,b));
   const result = [];
   while (remaining.length) {
     const group = [];
@@ -918,12 +923,15 @@ function scopeKey(reg, parent, children) {
 async function approvedScope(reg, parent, children) {
   const path = join(stateDir(reg.repo),"scopes",parent.content.number+".json");
   const key = scopeKey(reg,parent,children);
+  const ready = norm(statusOf(parent))===norm(policy(reg).readyStatus);
+  const selectedAt = parent.fieldValueByName.updatedAt;
   try {
-    if (JSON.parse(await readFile(path,"utf8")) === key) return true;
+    const previous = JSON.parse(await readFile(path,"utf8"));
+    if (!ready || !selectedAt || previous.selectedAt===selectedAt) return previous.key===key;
   } catch(e) { if (e.code !== "ENOENT") throw e; }
   // Moving the parent back to Ready is the operator's explicit re-selection.
-  if (norm(statusOf(parent)) !== norm(policy(reg).readyStatus)) return false;
-  await atomicJson(path,key);
+  if (!ready) return false;
+  await atomicJson(path,{key,selectedAt});
   return true;
 }
 function availableChild(reg,i) {
@@ -951,10 +959,12 @@ function hasCycle(rows) {
 }
 async function epicPlans(reg,items,tracked) {
   const p = policy(reg), taken = occupied(tracked), eligible = [], errors = [], events = [];
-  const parents = items.filter(i => managedItem(reg,i) && !i.content.parent && i.content.subIssues?.totalCount > 0 &&
-    (i.release?.text ? uniqueRelease(reg,items,i) && norm(statusOf(i))===norm(p.blockedStatus) &&
-      tracked.some(s=>s.itemId===i.id && s.releaseVersion===i.release.text && s.phase==="linked")
-      : [p.readyStatus,p.inProgressStatus].map(norm).includes(norm(statusOf(i))))).sort(orderByPriority);
+  const parents = items.filter(i => {
+    if (!managedItem(reg,i) || i.content.parent || !(i.content.subIssues?.totalCount>0)) return false;
+    if (i.release?.text) return uniqueRelease(reg,items,i) && norm(statusOf(i))===norm(p.blockedStatus) &&
+      tracked.some(s=>s.itemId===i.id && s.releaseVersion===i.release.text && s.phase==="linked");
+    return !taken.has(i.content.number) && [p.readyStatus,p.inProgressStatus].map(norm).includes(norm(statusOf(i)));
+  }).sort(orderByPriority);
   const parentRows = [];
   for (const parent of parents) {
     const issueNumber = parent.content.number;
@@ -979,17 +989,18 @@ async function epicPlans(reg,items,tracked) {
           events.push({repository:reg.repo,issueNumber,event:"epic-completed"});
         continue;
       }
-      const rows = [];
+      const candidates = [];
       for (const i of children) {
         if (releaseVersion && (norm(statusOf(i))!==norm(p.readyStatus) ||
             !deps.some(d=>d.id===i.content.id && d.state==="OPEN"))) continue;
         if (taken.has(i.content.number) || !availableChild(reg,i)) continue;
-        if (![1,2,3,5,8].includes(pointsOf(i)) || pointsOf(i)>p.maxStoryPoints) {
+        if (!dispatchableEstimate(reg,i)) {
           report("Refine Estimate for #"+i.content.number);
           continue;
         }
-        rows.push({...i,deps:await dependencies(i.content.id)});
+        candidates.push(i);
       }
+      const rows=await mapReads(candidates,async i=>({...i,deps:await dependencies(i.content.id)}));
       if (hasCycle(rows)) report("Cyclic issue dependencies");
       for (const group of planGroups(rows,p)) {
         const members = group.map(groupMember);
@@ -1005,7 +1016,7 @@ async function epicPlans(reg,items,tracked) {
 async function completeEpic(reg,parent,children) {
   const current = await projectItems(reg);
   const fresh = current.find(i=>i.id===parent.id);
-  if (!managedItem(reg,fresh) || fresh.release?.text || norm(statusOf(fresh))!==norm(policy(reg).inProgressStatus) ||
+  if (!managedItem(reg,fresh) || fresh.release?.text || fresh.content.parent || propertySection(fresh.content.body) || norm(statusOf(fresh))!==norm(policy(reg).inProgressStatus) ||
       fresh.content.subIssues.totalCount!==children.length ||
       scopeKey(reg,fresh,childRows(current,fresh))!==scopeKey(reg,parent,children) ||
       !childRows(current,fresh).every(i=>completed(i.content)) ||
@@ -1027,7 +1038,8 @@ async function checkGroup(reg,group,claimed=0) {
   const items = await projectItems(reg);
   const parent = items.find(i=>i.id===group.parentId);
   const p = policy(reg);
-  if (!p.epicDispatch || !activeParent(reg,items,parent,group) || pendingProperties(reg,items)) return false;
+  if (!p.epicDispatch || !activeParent(reg,items,parent,group) || pendingProperties(reg,items) ||
+      propertySection(parent.content.body)) return false;
   const children = childRows(items,parent);
   if (children.length!==parent.content.subIssues.totalCount ||
       scopeKey(reg,parent,children)!==group.scope) return false;
@@ -1369,7 +1381,7 @@ async function preflight(reg, item) {
       return skipPrefix + "Work item changed";
     throw error;
   }
-  if (current.release?.text!==item.releaseVersion ||
+  if ((current.release?.text || undefined)!==item.releaseVersion ||
       (item.releaseVersion && !uniqueRelease(reg,board,current))) return skipPrefix+"Release scope changed";
   if (!candidate(reg,current) || current.content.number !== item.issueNumber ||
       norm(statusOf(current)) !== norm(item.status) || propertySection(current.content.body))
@@ -1718,7 +1730,7 @@ function reconcile(reg,state,item,eligible,allowResume,tickId) {
     item = yield* io(() => readItem(reg,state.itemId), "Read tracked board item");
     if (item.isArchived || item.content?.state==="CLOSED") return yield* cleanupClosed(reg,state);
     if (!managedItem(reg,item) || item.content.number !== state.issueNumber) return "inactive";
-    if (item.release?.text!==state.releaseVersion || (state.releaseVersion && !policy(reg).releaseTasks))
+    if ((item.release?.text || undefined)!==state.releaseVersion || (state.releaseVersion && !policy(reg).releaseTasks))
       return "mapping-recovery-required";
     const status = statusOf(item);
     if (![policy(reg).readyStatus,policy(reg).blockedStatus,policy(reg).inProgressStatus,policy(reg).reviewStatus].map(norm).includes(norm(status))) return "inactive";

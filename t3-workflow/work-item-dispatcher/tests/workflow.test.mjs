@@ -1682,3 +1682,27 @@ test("numeric RC ordering and changed target version fail closed on resume",asyn
   assert.equal(s.sent.length,0);
   assert.equal(s.started.length,1);
 });
+
+test("scope stays frozen while a Ready Epic waits on its prerequisite",async()=>{
+  const s=epicFixture();
+  s.setDeps(42,[open("upstream")]);
+  await assert.rejects(s.tick("wait"),/SKIP/);
+  s.child(46,1);
+  s.setDeps(42,[completed("upstream")]);
+  const result=await s.tick("changed");
+  assert.match(result[0].error,/scope/);
+  assert.equal(s.started.length,0);
+});
+
+test("oversized Ready work and cyclic Epic parents cannot launch",async()=>{
+  const s=epicFixture();
+  s.setStatus(47,"Ready");
+  s.estimates.set(47,13);
+  s.setStatus(50,"Ready");
+  s.child(51,2,"other",50);
+  s.setDeps(42,[open("issue50")]);
+  s.setDeps(50,[open("issue42")]);
+  const result=await s.tick("loop");
+  assert.ok(result.some(r=>r.error==="Cyclic Epic dependencies"));
+  assert.equal(s.started.length,0);
+});
