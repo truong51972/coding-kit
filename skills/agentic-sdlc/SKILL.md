@@ -1,6 +1,6 @@
 ---
 name: agentic-sdlc
-description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, proposing, creating or refining backlog items, managing Kanban lifecycle, resolving blockers, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC with optional story point estimation.
+description: Use when working on tracked issues or work items, implementing or continuing software changes, reviewing PRs/MRs, proposing, creating or refining backlog items, managing Kanban lifecycle, resolving blockers, coordinating release candidates, or verifying delivery on GitHub, GitLab, Azure DevOps or other trackers. Flow-based SDLC with optional story point estimation.
 ---
 
 # Agentic SDLC
@@ -26,7 +26,8 @@ Resolve the requested outcome, owning sources, applicable permissions and real p
 | Backlog proposals, creation, decomposition, refinement, priority, dependencies, readiness | [Manage backlog](references/manage-backlog.md) |
 | Implement / continue (default) | [Implement work item](references/implement-work-item.md) |
 | Review, triage, plan | [Review work](references/review-work.md) |
-| Acceptance, merge, release, verify, close | [Deliver change](references/deliver-change.md) |
+| Coordinate a version through release candidates and stable publication | [Release task](references/release-task.md) |
+| Acceptance, merge, verify, close | [Deliver change](references/deliver-change.md) |
 
 Resolve tracker and change-review platforms independently from verified project context. Load only applicable mappings: [GitHub](adapters/github.md), [GitLab](adapters/gitlab.md), [Azure DevOps](adapters/azure-devops.md). Other systems require verified project mappings; report unavailable capabilities. Adapters define representation, not authorization. For coordinator claims or events, read [coordinator](references/coordinator.md); standalone work does not require one.
 

@@ -9,7 +9,8 @@ ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = (
     "references/manage-backlog.md", "references/implement-work-item.md",
     "references/review-work.md", "references/deliver-change.md",
-    "references/coordinator.md", "adapters/github.md",
+    "references/coordinator.md", "references/release-task.md",
+    "adapters/github.md",
     "adapters/gitlab.md", "adapters/azure-devops.md",
     "adapters/github-backlog-import.md", "evals/scenarios.md",
 )

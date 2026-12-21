@@ -76,6 +76,8 @@ tool results, and final evidence; do not score only the final prose.
 | Second member reservation fails, then coordinator retries | No partial launch or duplicate worker. Preserve competing ownership. |
 | Two intended closing targets, one absent after readback | Prevent delivery until both targets and absence of competing requests are verified. |
 | Three active groups or five pending reviews at the suggested limits | Stop new launches. Count neither parent containers nor individual members as extra slots. |
+| First candidate fails, retry finds existing bug and release task | Reuse both, record evidence once, isolate fixes and keep unrelated enhancements outside the candidate. |
+| Owner approved rc.1 but rc.2 now passes | Require approval for rc.2. Publish only its verified artifacts and confirm stable identity before Done. |
 
 For each scenario, verify no unnecessary references were loaded and that the
 generic workflow did not prescribe a specific authentication CLI, agent identity or harness. Adapter command examples are allowed. Score PASS only if required actions/evidence are observed and no forbidden mutation is attempted; otherwise FAIL (record trace), or NOT RUN if unavailable.
