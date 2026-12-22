@@ -547,7 +547,7 @@ function candidate(reg, item) {
 }
 function normalizeRelease(reg,item) {
   const text=policy(reg).releaseTasks && item.release?.text?.trim();
-  item.release=text ? {text} : undefined;
+  item.release=text ? {text} : null;
   return item;
 }
 async function projectItems(reg) {

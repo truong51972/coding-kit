@@ -1777,6 +1777,21 @@ test("activation retries tolerate assignment and draft PRs",async()=>{
   assert.equal(s.status(42),"In Progress");
 });
 
+test("read-board returns JSON-safe release metadata",async()=>{
+  for (const [fixture,raw,expected] of [
+    [setup,"v1.0.1",null],
+    [releaseFixture,null,null],
+    [releaseFixture,"  ",null],
+    [releaseFixture," v1.0.1 ",{text:"v1.0.1"}],
+  ]) {
+    const s=fixture();
+    s.releases.set(42,raw);
+    await s.tick("read-board");
+    const board=s.journal.get("read-board-test/repo").value;
+    assert.deepEqual(structuredClone(board[0].release),expected);
+  }
+});
+
 test("release metadata is inert outside delegated repositories",async()=>{
   const s=setup();
   s.releases.set(42,"v1.0.1");
