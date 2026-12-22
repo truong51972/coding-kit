@@ -4,7 +4,7 @@ Dispatch GitHub Project work to native T3 conversations, route human feedback, a
 
 ## Setup and operation
 
-1. Install [T3 Code v0.1.16](https://github.com/pingdotgg/t3code/blob/v0.1.16/skills/t3-workflows/SKILL.md), the [GitHub Agent Identity](../../skills/github-agent-identity/SKILL.md) and [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md) skills, and configure the local [GHA profile](../../skills/github-agent-identity/README.md). Verify native human `gh` Project access and GHA repository access.
+1. Install [T3 Code v0.1.17](https://github.com/pingdotgg/t3code/blob/v0.1.17/skills/t3-workflows/SKILL.md), the [GitHub Agent Identity](../../skills/github-agent-identity/SKILL.md) and [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md) skills, and configure the local [GHA profile](../../skills/github-agent-identity/README.md). Verify native human `gh` Project access and GHA repository access.
 2. Stop automatic dispatch and drain active dispatcher runs. Deploy `work-item-dispatcher.ts` to `~/.t3/workflows/`. Preserve the existing registry and JSON state when upgrading this dispatcher. Drain unfinished workflow runs before replacing the native SDK definition. For migration from an older native-store implementation, reconcile unfinished work and reservations manually before starting fresh.
 3. Add the primary checkout to T3, create the root configuration below, then register it from the primary checkout.
 
@@ -26,8 +26,8 @@ Create `t3-workflow.json` in the repository root. Use the single current configu
   "routing": {
     "profile": [
       "[codex]gpt-6-luna:high",
-      "[opencode]deepseek-v4-flash:high",
-      "[opencode]ember:high"
+      "[opencode]deepseek-v4.1-flash-free:high",
+      "[opencode]muse-ember-1.1-free:high"
     ]
   }
 }
@@ -81,7 +81,7 @@ For blocking defects, use native Blocked by links and set the release task to Bl
 
 ### Quota routing
 
-Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional. Codex uses `reasoningEffort`, OpenCode uses `variant` and expands unqualified model slugs to `opencode/<model>`. Verify actual model slugs and options on your host. Only explicit quota exhaustion triggers routing; no quota polling, threshold or task-level routing. A persisted chain prevents repeated model attempts and blind retries.
+Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional. Codex uses `reasoningEffort`, OpenCode uses `variant` and expands unqualified model slugs to `opencode/<model>`. Verify actual model slugs and options on your host. Launch and redispatch use the first profile or the T3 project default when the list is empty. Only tracked, active work can switch profiles on explicit quota exhaustion or model rejection. Ambiguous configuration failures require read-back or operator reconciliation. A persisted chain prevents repeated model attempts and blind retries.
 
 ### Settled redispatch
 

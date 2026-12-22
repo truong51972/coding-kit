@@ -121,6 +121,9 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
         const id="thread"+(started.length+1);
         const branch=args[args.indexOf("--branch")+1];
         threads.set(id,{...nativeThread(id,title),projectId:"project",branch,worktreePath:"/worktree-"+id});
+        if(args.includes("--provider")) Object.assign(threads.get(id),{
+          providerInstanceId:args[args.indexOf("--provider")+1],model:args[args.indexOf("--model")+1]
+        });
         started.push({id,args,number});
         if(failStart) {failStart=false;throw Error("Lost start acknowledgement");}
         value={threadId:id,runId:"native"+id};
@@ -132,7 +135,11 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       } else if(action==="configure") {
         const t=threads.get(args[2]);
         if(args.includes("--provider")) {
-          if(failConfigure)throw Error("Native configure refused");
+          if(failConfigure) {
+            const stderr=failConfigure;
+            failConfigure=false;
+            throw Object.assign(Error("Native configure refused"),{stderr});
+          }
           t.providerInstanceId=args[args.indexOf("--provider")+1];
           t.model=args[args.indexOf("--model")+1];
           const option=args[args.indexOf("--option")+1];
@@ -296,7 +303,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     failProperty: value => { failProperty = value; }, editDuringSync: () => { editDuringSync = true; },
     setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
     failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
-    failConfigure:()=>{failConfigure=true;},
+    failConfigure:(stderr="timeout")=>{failConfigure=stderr;},
     loseStart: () => { failStart = true; } };
 
 }
@@ -307,11 +314,12 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,10);
+  assert.equal(s.dispatcher.opts.version,11);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
   const args=s.started[0].args;
+  assert.ok(!args.includes("--provider")&&!args.includes("--model"));
   assert.ok(args.includes("--worktree"));
   assert.ok(args.includes("origin/main"));
   assert.equal(args[args.indexOf("--branch")+1],"soren/issue-42");
@@ -1283,9 +1291,63 @@ test("stale YAML fails closed with an actionable reason, with or without JSON",a
     assert.equal(s.started.length,0);
   }
 });
+const routing={profile:["[codex]gpt-6-luna:high","[opencode]deepseek-v4.1-flash-free:high","[opencode]muse-ember-1.1-free:high"]};
+test("launch and Ready redispatch both select the first profile",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing});
+  await s.tick("launch");
+  s.threads.get("thread1").settled=true;
+  s.setStatus(42,"Ready");
+  await s.tick("ready");
+  assert.equal(s.started.length,2);
+  for(const {args} of s.started)
+    assert.deepEqual([...args.slice(-7)],["--provider","codex","--model","gpt-6-luna","--option","reasoningEffort=high","--json"]);
+});
+test("real Codex and OpenCode errors advance once per run, then pause",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing});
+  await s.tick("launch");
+  const t=s.threads.get("thread1");
+  assert.equal(s.api.quotaExhausted("Rate limit exceeded"),false);
+  for(const [i,error] of ["You’ve hit your usage limit. Upgrade to Pro","Free usage limit reached. Connect a provider","The selected model is not available. Choose another model."].entries()){
+    Object.assign(t,{status:"failed",latestRunId:"run-"+i,error});
+    assert.equal((await s.tick("fallback-"+i))[0].event,i===2?"quota-paused":"quota-resumed");
+    assert.equal(t.model,i===0?"opencode/deepseek-v4.1-flash-free":"opencode/muse-ember-1.1-free");
+    assert.equal(t.options[0].id,"variant");
+    assert.equal(t.options[0].value,"high");
+  }
+  assert.equal(s.sent.length,2);
+});
+test("a temporary blocker before configure does not consume the attempt",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing});
+  await s.tick("launch");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"quota exhausted"});
+  let reads=0;
+  s.onThreadRead(()=>{if(++reads===3)t.pendingRequestCount=1;});
+  await s.tick("blocked");
+  assert.equal(s.state(42).quotaRecovery.configureAttempted,undefined);
+  assert.equal(s.sent.length,0);
+  t.pendingRequestCount=0;
+  assert.equal((await s.tick("clear"))[0].event,"quota-resumed");
+  assert.equal(s.sent.length,1);
+});
+test("a rejected model with unchanged selection skips to the next profile",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing});
+  await s.tick("launch");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"You've hit your usage limit."});
+  s.failConfigure("The requested model is not available in this session.");
+  assert.equal((await s.tick("fallback"))[0].event,"quota-resumed");
+  assert.equal(t.model,"opencode/muse-ember-1.1-free");
+  assert.equal(s.sent.length,1);
+});
+
 test("quota exhausted resumes once using a native profile, then pauses instead of reminders",async()=>{
   const s=setup();
-  s.configs.set("/mock",{enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
+  s.configs.set("/mock",{enabled:true,routing:{profile:["[opencode]old:high","[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"Provider error: free quota exhausted",updatedAt:new Date(Date.now()-3600000).toISOString()});
@@ -1378,7 +1440,7 @@ test("lost native replacement acknowledgement recovers exact thread without dupl
 
 test("unacknowledged model configuration is not blindly repeated",async()=>{
   const s=setup();
-  s.configs.set("/mock",{enabled:true,routing:{profile:["[codex]gpt-6-luna:high"]}});
+  s.configs.set("/mock",{enabled:true,routing:{profile:["[opencode]old:high","[codex]gpt-6-luna:high"]}});
   await s.tick("launch");
   const t=s.threads.get("thread1");
   Object.assign(t,{status:"failed",latestRunId:"run-1",error:"quota exhausted"});

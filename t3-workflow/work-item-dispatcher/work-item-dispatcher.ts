@@ -204,6 +204,7 @@ async function mutateAndVerify(write, read, accept, reason) {
     throw error;
   }
 }
+class ModelRejected extends Error {}
 async function cmd(file, args, cwd) {
   // No shell interpolation or raw stderr in public comments.
   const env = { ...process.env };
@@ -215,6 +216,9 @@ async function cmd(file, args, cwd) {
     return stdout.trim();
   } catch (error) {
     // Classify the failure without publishing command arguments, stderr or credentials.
+    if(file==="t3" && args[0]==="thread" && args[1]==="configure" &&
+       args.includes("--model") && modelRejected(error?.stderr))
+      throw new ModelRejected("Native model rejected");
     throw new SyncError(file + " command failed" + failureCategory(error?.stderr ?? error?.message));
   }
 }
@@ -1408,7 +1412,14 @@ const isFeedbackDeferred = result => result === "feedback-deferred" || result.st
 const deferredReasons = result => result.split(":")[1]?.split(",").filter(Boolean) ?? [];
 // Only explicit quota exhaustion, not generic rate limits, network or agent failures.
 function quotaExhausted(error) {
-  return typeof error==="string" && /(?:insufficient[_ -]quota|quota[_ -]exhausted|(?:quota|usage limit|free (?:usage|quota|limit|credits|requests|tokens)).{0,80}(?:exhausted|reached|exceeded|used up|depleted)|(?:exhausted|exceeded|reached|out of).{0,60}(?:quota|free (?:usage|credits|requests|tokens))|no (?:free )?(?:credits|quota) (?:remaining|left))/i.test(error);
+  return typeof error==="string" && /(?:hit (?:your |the )?usage limit\b|insufficient[_ -]quota|quota[_ -]exhausted|(?:quota|usage limit|free (?:usage|quota|limit|credits|requests|tokens)).{0,80}(?:exhausted|reached|exceeded|used up|depleted)|(?:exhausted|exceeded|reached|out of).{0,60}(?:quota|free (?:usage|credits|requests|tokens))|no (?:free )?(?:credits|quota) (?:remaining|left))/i.test(error);
+}
+function modelRejected(error) {
+  return typeof error==="string" &&
+    /(?:the (?:selected|requested) model is not available\b|unknown model:|invalid model reference:|model_not_found\b)/i.test(error);
+}
+function needsFallback(error) {
+  return quotaExhausted(error)||modelRejected(error);
 }
 function safeRecoveryThread(t) {
   return canSend(t)&&t.status==="failed"&&t.activeRunId===null&&
@@ -1417,6 +1428,10 @@ function safeRecoveryThread(t) {
 function sameProfile(a,b) {
   return a?.instanceId===b.instanceId&&a?.model===b.model&&
     (a.options??[]).length===b.options.length&&b.options.every(o=>a.options?.some(x=>x.id===o.id&&x.value===o.value));
+}
+function launchProfileArgs(reg) {
+  const first=policy(reg).profiles?.[0];
+  return first ? nativeProfileArgs(parseProfile(first)) : [];
 }
 function nativeProfileArgs(p) {
   return ["--provider",p.instanceId,"--model",p.model,...p.options.flatMap(o=>["--option",o.id+"="+o.value])];
@@ -1433,6 +1448,10 @@ async function activeRecoveryItem(reg,state) {
   const item=await readItem(reg,state.itemId);
   return managedItem(reg,item)&&item.content.number===state.issueNumber&&isWip(reg,statusOf(item));
 }
+function nextRecovery(reg,runId,attempted) {
+  const profile=(policy(reg).profiles??[]).find(raw=>!attempted.includes(profileKey(parseProfile(raw))));
+  return profile ? {runId,attempted,phase:"pending",profile} : {runId,attempted,phase:"paused"};
+}
 function quotaRecover(reg,state,observed) {
   return Effect.gen(function*(){
     const n=state.issueNumber,t=observed.thread;
@@ -1444,16 +1463,15 @@ function quotaRecover(reg,state,observed) {
       return "quota-recovery-required";
     let recovery=previous?.phase==="pending"?previous:null;
     if(!recovery) {
-      if(!quotaExhausted(observed.error))return "unchanged";
+      if(!needsFallback(observed.error))return "unchanged";
       const current={instanceId:t.providerInstanceId,model:t.model};
       if(!nonempty(current.instanceId)||!nonempty(current.model))return "quota-recovery-required";
       const attempted=[...new Set([...(previous?.attempted??[]),profileKey(current)])];
-      const profile=(policy(reg).profiles??[]).find(raw=>!attempted.includes(profileKey(parseProfile(raw))));
-      recovery={runId:t.latestRunId,attempted,phase:profile?"pending":"paused",...(profile?{profile}:{})};
+      recovery=nextRecovery(reg,t.latestRunId,attempted);
       // Reserve before configuring. A stale/replayed tick cannot spend the chain twice.
       yield* io(()=>writeState(reg.repo,n,{...state,quotaRecovery:recovery}),"Reserve quota recovery");
       state={...state,quotaRecovery:recovery};
-      if(!profile)return "quota-paused";
+      if(recovery.phase==="paused")return "quota-paused";
     }
     if(!(policy(reg).profiles??[]).includes(recovery.profile))return "quota-recovery-required";
     const target=parseProfile(recovery.profile);
@@ -1463,23 +1481,41 @@ function quotaRecover(reg,state,observed) {
     if(!sameProfile(actual,target)) {
       // An unacknowledged configure may have mutated native state. On replay
       // reconcile by read-back only, never issue another blind mutation.
-      if(recovery.configureAttempted)return "quota-recovery-required";
-      recovery={...recovery,configureAttempted:true};
-      state={...state,quotaRecovery:recovery};
-      yield* io(()=>writeState(reg.repo,n,state),"Reserve native configuration");
+      if(recovery.configureAttempted || actual?.instanceId!==latest.providerInstanceId ||
+          actual.model!==latest.model || !Array.isArray(actual.options))return "quota-recovery-required";
       if(!(yield* io(()=>activeRecoveryItem(reg,state),"Quota configure board check")))return "quota-recovery-required";
       const check=(yield* io(()=>readThread(reg,state.threadId),"Final configure thread check")).thread;
       if(!safeRecoveryThread(check)||check.latestRunId!==recovery.runId||
           check.providerInstanceId!==latest.providerInstanceId||check.model!==latest.model)
         return "quota-recovery-required";
-      const result=yield* io(()=>native(reg,["configure",state.threadId,...nativeProfileArgs(target)]),"Configure fallback profile");
+      recovery={...recovery,configureAttempted:true};
+      state={...state,quotaRecovery:recovery};
+      yield* io(()=>writeState(reg.repo,n,state),"Reserve native configuration");
+      const result=yield* io(async()=>{
+        try {
+          return await native(reg,["configure",state.threadId,...nativeProfileArgs(target)]);
+        } catch(error) {
+          if(!(error instanceof ModelRejected))throw error;
+          // Only advance after a definite rejection and unchanged native selection.
+          const after=await native(reg,["configure",state.threadId]);
+          if(!sameProfile(after,actual))throw error;
+          return undefined;
+        }
+      },"Configure fallback profile");
+      if(result===undefined) {
+        const next=nextRecovery(reg,recovery.runId,[...recovery.attempted,profileKey(target)]);
+        const updated={...state,quotaRecovery:next};
+        yield* io(()=>writeState(reg.repo,n,updated),"Skip rejected model");
+        if(next.phase==="paused")return "quota-paused";
+        return yield* quotaRecover(reg,updated,observed);
+      }
       if(!sameProfile(result,target))return "quota-recovery-required";
     }
     const key="quota-"+recovery.runId;
     return yield* deliver(reg,state,{kind:"quota-resumed",key,
       patch:{lastReminderAt:Date.now(),quotaRecovery:{runId:recovery.runId,
         attempted:[...new Set([...recovery.attempted,profileKey(target)])],phase:"sent"}},
-      message:"Provider quota was exhausted. Resume the existing work item from its current branch/worktree, changes and PR. Reconcile outstanding feedback and continue; do not restart completed work. Follow repository instructions and agentic-sdlc."});
+      message:"The previous model reached its usage limit or was unavailable. Resume the existing work item from its current branch/worktree, changes and PR. Reconcile outstanding feedback and continue; do not restart completed work. Follow repository instructions and agentic-sdlc."});
   });
 }
 function dueRecovery(reg,state,t,now) {
@@ -1668,7 +1704,7 @@ function launch(reg,item,tickId) {
     } else yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
     const threadId = yield* io(async () => {
       const launched = await native(reg, ["start",reg.project,briefFor(reg,n,{...item,release}),
-        "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title]);
+        "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title,...launchProfileArgs(reg)]);
       if (!validThreadId(launched.threadId)) throw new Error("Missing native thread ID");
       return launched.threadId;
     }, "Dispatch native thread start");
@@ -1740,7 +1776,7 @@ function deliver(reg,state,event,claimItem = null) {
       const observation=yield* io(()=>readThread(reg,state.threadId),"Final delivery thread check");
       sendable=observation.thread;
       stillDue=boardEligible&&(event.kind!=="reminded"||
-        (!quotaExhausted(observation.error)&&!state.quotaRecovery&&dueRecovery(reg,state,sendable,Date.now())));
+        (!needsFallback(observation.error)&&!state.quotaRecovery&&dueRecovery(reg,state,sendable,Date.now())));
       if(event.kind==="quota-resumed") {
         const target=parseProfile(state.quotaRecovery.profile);
         stillDue=stillDue&&safeRecoveryThread(sendable)&&sendable.latestRunId===state.quotaRecovery.runId&&
@@ -1922,7 +1958,7 @@ function redispatch(reg,state,item,t,tickId) {
       "\n\nPrevious worktree: "+JSON.stringify(sourcePath)+
       ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.";
     const threadId=yield* io(async()=>{
-      const launched=await native(reg,["start",reg.project,message,"--worktree","origin/"+reg.baseBranch,"--branch",branch,"--title",title]);
+      const launched=await native(reg,["start",reg.project,message,"--worktree","origin/"+reg.baseBranch,"--branch",branch,"--title",title,...launchProfileArgs(reg)]);
       if(!validThreadId(launched.threadId))throw new Error("Missing native thread ID");
       return launched.threadId;
     },"Launch native replacement worktree");
@@ -1977,13 +2013,13 @@ function reconcile(reg,state,item,eligible,allowResume,tickId,snapshot) {
     // A settled thread must not resume or receive feedback. Still discover
     // feedback so it remains visible as deferred until an explicit redispatch.
     const active=isWip(reg,status);
-    if(!t.settled&&active&&(quotaExhausted(observation.error)||state.quotaRecovery?.phase==="pending"||
+    if(!t.settled&&active&&(needsFallback(observation.error)||state.quotaRecovery?.phase==="pending"||
         (state.quotaRecovery&&t.latestRunId===state.quotaRecovery.runId))) {
       if(t.archived||t.snoozed)return "unchanged";
       return yield* quotaRecover(reg,state,observation);
     }
     // A completed non-quota turn ends the previous bounded fallback chain.
-    if(!t.settled&&state.quotaRecovery&&["completed","idle"].includes(t.status)&&!quotaExhausted(observation.error)) {
+    if(!t.settled&&state.quotaRecovery&&["completed","idle"].includes(t.status)&&!needsFallback(observation.error)) {
       const {quotaRecovery,...rest}=state;
       state=rest;
       yield* io(()=>writeState(reg.repo,state.issueNumber,state),"Clear completed quota recovery");
@@ -2256,7 +2292,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
 });
 
 workflow(DISPATCHER, {
-  version: 10, concurrency: 1, returns: Str,
+  version: 11, concurrency: 1, returns: Str,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {
