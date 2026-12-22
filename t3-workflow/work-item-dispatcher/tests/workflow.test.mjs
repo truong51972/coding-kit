@@ -263,7 +263,9 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     if (value === undefined) throw Error("Unexpected command " + args[0]);
     return { stdout: typeof value === "string" ? value : JSON.stringify(value) };
   };
+  let offset=0;
   const ctx = vm.createContext({ T3, Effect, Schema,
+    Date:class extends Date { static now(){return Date.now()+offset;} },
     execFile: () => {}, promisify: () => execute, realpath: async p => p,
     URL, fileURLToPath:url=>fileURLToPath(url).replaceAll("\\","/"), isAbsolute:posix.isAbsolute, dirname:posix.dirname, join:posix.join, createHash, randomUUID, mkdir, readdir, writeFile, unlink,
     rename: async (from,to)=>{
@@ -280,7 +282,7 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
   vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
-  return {api,updated,priorityOptions,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
+  return {api,advance:ms=>{offset+=ms;},updated,priorityOptions,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
     failComments: (value=true) => { failComments = value; }, failPrFeedback: (value=true) => { failPrFeedback = value; }, failList: () => { failList = true; },
     state:readState,setState,stateFile,issueReadFailures,closeIssue:n=>closedIssues.add(n),reopenIssue:n=>closedIssues.delete(n),
@@ -314,7 +316,7 @@ const open = id => ({ id, state: "OPEN", stateReason: null });
 test("only registers the dispatcher, native launch has no structured result",async()=>{
   const s=setup();
   assert.equal(s.defs.length,1);
-  assert.equal(s.dispatcher.opts.version,11);
+  assert.equal(s.dispatcher.opts.version,12);
   assert.equal(s.dispatcher.opts.concurrency,1);
   await s.tick("first");
   assert.equal(s.started.length,1);
@@ -1292,6 +1294,64 @@ test("stale YAML fails closed with an actionable reason, with or without JSON",a
   }
 });
 const routing={profile:["[codex]gpt-6-luna:high","[opencode]deepseek-v4.1-flash-free:high","[opencode]muse-ember-1.1-free:high"]};
+const freeFirst={openCodeFreeCooldownHours:5,profile:[...routing.profile.slice(1),routing.profile[0]]};
+test("standalone review capacity is separate and blocks new work at its limit",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,maxWip:1,maxReviewWip:2});
+  s.setReady([42,43,44]);
+  s.setStatus(43,"In Review");
+  await s.tick("first");
+  assert.equal(s.started.length,1);
+  s.setStatus(42,"In Review");
+  await assert.rejects(s.tick("full"),/No actionable/);
+  assert.equal(s.started.length,1);
+});
+test("shared free quota skips Muse on recovery, launch and redispatch until expiry",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing:freeFirst,maxReviewWip:5});
+  await s.tick("first");
+  const t=s.threads.get("thread1");
+  assert.equal(t.model,"opencode/deepseek-v4.1-flash-free");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"Free usage limit reached."});
+  s.setStatus(43,"Ready");
+  await s.tick("quota");
+  assert.equal(t.model,"gpt-6-luna");
+  assert.equal(s.threads.get("thread2").model,"gpt-6-luna");
+  assert.equal(s.sent.length,1);
+  s.advance(5*3600000-60000);
+  t.settled=true;
+  s.setStatus(42,"Ready");
+  s.setStatus(43,"In Review");
+  await s.tick("replacement");
+  assert.equal(s.threads.get("thread3").model,"gpt-6-luna");
+  s.advance(61000);
+  s.setStatus(44,"Ready");
+  await s.tick("after-expiry");
+  assert.equal(s.threads.get("thread4").model,"opencode/deepseek-v4.1-flash-free");
+});
+test("model rejection still permits Muse and does not quarantine free profiles",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing:freeFirst});
+  await s.tick("first");
+  const t=s.threads.get("thread1");
+  Object.assign(t,{status:"failed",latestRunId:"run-1",error:"The selected model is not available."});
+  s.setStatus(43,"Ready");
+  await s.tick("rejected");
+  assert.equal(t.model,"opencode/muse-ember-1.1-free");
+  assert.equal(s.threads.get("thread2").model,"opencode/deepseek-v4.1-flash-free");
+});
+test("all-free cooldown leaves new work unclaimed and never uses project default",async()=>{
+  const s=setup();
+  s.configs.set("/mock",{enabled:true,routing:{...freeFirst,profile:freeFirst.profile.slice(0,2)}});
+  await s.tick("first");
+  Object.assign(s.threads.get("thread1"),{status:"failed",latestRunId:"run-1",error:"Free usage limit reached."});
+  s.setStatus(43,"Ready");
+  await s.tick("quota");
+  assert.equal(s.started.length,1);
+  assert.equal(s.status(43),"Ready");
+  assert.equal(s.state(43),undefined);
+  assert.equal(s.sent.length,0);
+});
 test("launch and Ready redispatch both select the first profile",async()=>{
   const s=setup();
   s.configs.set("/mock",{enabled:true,routing});

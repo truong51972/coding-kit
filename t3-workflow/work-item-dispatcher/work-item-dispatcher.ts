@@ -366,7 +366,7 @@ function resolveRepositoryConfig(value) {
   };
   if (events.idleReminderMinutes !== undefined && events.idleReminderHours !== undefined)
     throw new Error("Invalid workflow configuration");
-  const routing=c.routing===undefined?{}:exactKeys(c.routing,["profile"]);
+  const routing=c.routing===undefined?{}:exactKeys(c.routing,["profile","openCodeFreeCooldownHours"]);
   const profiles=routing.profile===undefined?[]:routing.profile;
   if (!Array.isArray(profiles)||profiles.length>16) throw new Error("Invalid routing profiles");
   const profileKeys=profiles.map(v=>profileKey(parseProfile(v)));
@@ -378,6 +378,7 @@ function resolveRepositoryConfig(value) {
   const epicDispatch = boolean(c.epicDispatch,false);
   const p = {
     profiles, epicDispatch, storyPointScale,
+    openCodeFreeCooldownHours: bounded(routing.openCodeFreeCooldownHours,0,0,720),
     maxReleaseCandidates: bounded(c.maxReleaseCandidates,0,0,1000),
     maxReviewWip: bounded(c.maxReviewWip, epicDispatch ? 5 : 0, 0, 1000),
     targetStoryPoints: bounded(c.targetStoryPoints,Math.min(5,c.maxStoryPoints??8),1,8),
@@ -1429,9 +1430,31 @@ function sameProfile(a,b) {
   return a?.instanceId===b.instanceId&&a?.model===b.model&&
     (a.options??[]).length===b.options.length&&b.options.every(o=>a.options?.some(x=>x.id===o.id&&x.value===o.value));
 }
-function launchProfileArgs(reg) {
-  const first=policy(reg).profiles?.[0];
-  return first ? nativeProfileArgs(parseProfile(first)) : [];
+// Treat built-in OpenCode free models as one quota pool when enabled.
+// Keep the latest observation outside per-issue state, including across restarts.
+const freeQuotaPath=join(dataDir,"opencode-free-quota.json");
+const isOpenCodeFree=p=>p.instanceId==="opencode" && /^opencode\/[^/]+-free$/.test(p.model);
+async function availableProfiles(reg,failedFree=false) {
+  const {profiles=[],openCodeFreeCooldownHours:hours}=policy(reg);
+  if(!hours)return profiles;
+  let exhaustedAt=0;
+  try {
+    exhaustedAt=JSON.parse(await readFile(freeQuotaPath,"utf8")).exhaustedAt;
+    if(!Number.isSafeInteger(exhaustedAt)||exhaustedAt<=0)throw new Error("Invalid OpenCode quota timestamp");
+  } catch(error) {
+    if(error.code!=="ENOENT")throw error;
+  }
+  const now=Date.now();
+  if(!exhaustedAt || now>=exhaustedAt+hours*3600000) {
+    if(!failedFree)return profiles;
+    await atomicJson(freeQuotaPath,{exhaustedAt:now});
+  }
+  return profiles.filter(raw=>!isOpenCodeFree(parseProfile(raw)));
+}
+async function launchProfileArgs(reg) {
+  if(!policy(reg).profiles?.length)return [];
+  const [first]=await availableProfiles(reg);
+  return first ? nativeProfileArgs(parseProfile(first)) : null;
 }
 function nativeProfileArgs(p) {
   return ["--provider",p.instanceId,"--model",p.model,...p.options.flatMap(o=>["--option",o.id+"="+o.value])];
@@ -1448,8 +1471,8 @@ async function activeRecoveryItem(reg,state) {
   const item=await readItem(reg,state.itemId);
   return managedItem(reg,item)&&item.content.number===state.issueNumber&&isWip(reg,statusOf(item));
 }
-function nextRecovery(reg,runId,attempted) {
-  const profile=(policy(reg).profiles??[]).find(raw=>!attempted.includes(profileKey(parseProfile(raw))));
+function nextRecovery(profiles,runId,attempted) {
+  const profile=profiles.find(raw=>!attempted.includes(profileKey(parseProfile(raw))));
   return profile ? {runId,attempted,phase:"pending",profile} : {runId,attempted,phase:"paused"};
 }
 function quotaRecover(reg,state,observed) {
@@ -1462,12 +1485,20 @@ function quotaRecover(reg,state,observed) {
     if(previous?.phase==="pending" && previous.runId!==t.latestRunId)
       return "quota-recovery-required";
     let recovery=previous?.phase==="pending"?previous:null;
+    if(recovery && !recovery.configureAttempted && isOpenCodeFree(parseProfile(recovery.profile))) {
+      // Another item may have opened the cooldown while preflight was blocked.
+      const profiles=yield* io(()=>availableProfiles(reg),"Recheck reserved free profile");
+      if(!profiles.includes(recovery.profile) && (policy(reg).profiles??[]).includes(recovery.profile))
+        recovery=null;
+    }
     if(!recovery) {
       if(!needsFallback(observed.error))return "unchanged";
       const current={instanceId:t.providerInstanceId,model:t.model};
       if(!nonempty(current.instanceId)||!nonempty(current.model))return "quota-recovery-required";
       const attempted=[...new Set([...(previous?.attempted??[]),profileKey(current)])];
-      recovery=nextRecovery(reg,t.latestRunId,attempted);
+      const exhausted=isOpenCodeFree(current)&&quotaExhausted(observed.error);
+      const profiles=yield* io(()=>availableProfiles(reg,exhausted),"Check shared OpenCode quota");
+      recovery=nextRecovery(profiles,t.latestRunId,attempted);
       // Reserve before configuring. A stale/replayed tick cannot spend the chain twice.
       yield* io(()=>writeState(reg.repo,n,{...state,quotaRecovery:recovery}),"Reserve quota recovery");
       state={...state,quotaRecovery:recovery};
@@ -1503,7 +1534,8 @@ function quotaRecover(reg,state,observed) {
         }
       },"Configure fallback profile");
       if(result===undefined) {
-        const next=nextRecovery(reg,recovery.runId,[...recovery.attempted,profileKey(target)]);
+        const profiles=yield* io(()=>availableProfiles(reg),"Check remaining profiles");
+        const next=nextRecovery(profiles,recovery.runId,[...recovery.attempted,profileKey(target)]);
         const updated={...state,quotaRecovery:next};
         yield* io(()=>writeState(reg.repo,n,updated),"Skip rejected model");
         if(next.phase==="paused")return "quota-paused";
@@ -1658,6 +1690,8 @@ function launch(reg,item,tickId) {
       const taken = occupied(yield* io(()=>listStates(reg.repo),"Check group ownership"));
       if (item.group.members.some(m=>taken.has(m.issueNumber))) return "tracked";
     }
+    const profileArgs=yield* io(()=>launchProfileArgs(reg),"Select launch profile");
+    if(!profileArgs)return skipPrefix+"OpenCode Free cooldown active";
     const initial = yield* io(() => preflight(reg,item), "Dispatch preflight");
     if (initial) return initial;
     const release = item.releaseVersion
@@ -1704,7 +1738,7 @@ function launch(reg,item,tickId) {
     } else yield* io(() => setInProgress(reg,item.itemId), "Dispatch board claim");
     const threadId = yield* io(async () => {
       const launched = await native(reg, ["start",reg.project,briefFor(reg,n,{...item,release}),
-        "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title,...launchProfileArgs(reg)]);
+        "--worktree","origin/" + reg.baseBranch,"--branch",reservation.branch,"--title",reservation.title,...profileArgs]);
       if (!validThreadId(launched.threadId)) throw new Error("Missing native thread ID");
       return launched.threadId;
     }, "Dispatch native thread start");
@@ -1924,6 +1958,8 @@ function redispatch(reg,state,item,t,tickId) {
   return Effect.gen(function*(){
     const blockers=replacementBlockers(t,state);
     if(blockers.length)return replacementGuardResult(blockers);
+    const profileArgs=yield* io(()=>launchProfileArgs(reg),"Select launch profile");
+    if(!profileArgs)return skipPrefix+"OpenCode Free cooldown active";
     const sourcePath=yield* io(()=>verifyExistingWorkspace(reg,t),"Verify source worktree");
     const first=yield* io(()=>preflight(reg,item),"Redispatch preflight");
     if(first)return first;
@@ -1958,7 +1994,7 @@ function redispatch(reg,state,item,t,tickId) {
       "\n\nPrevious worktree: "+JSON.stringify(sourcePath)+
       ". Inspect it first, integrate unfinished work into your current worktree, and continue the task. Leave the previous worktree unchanged.";
     const threadId=yield* io(async()=>{
-      const launched=await native(reg,["start",reg.project,message,"--worktree","origin/"+reg.baseBranch,"--branch",branch,"--title",title,...launchProfileArgs(reg)]);
+      const launched=await native(reg,["start",reg.project,message,"--worktree","origin/"+reg.baseBranch,"--branch",branch,"--title",title,...profileArgs]);
       if(!validThreadId(launched.threadId))throw new Error("Missing native thread ID");
       return launched.threadId;
     },"Launch native replacement worktree");
@@ -2292,7 +2328,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
 });
 
 workflow(DISPATCHER, {
-  version: 11, concurrency: 1, returns: Str,
+  version: 12, concurrency: 1, returns: Str,
   payload: Schema.Struct({ scheduledAt: Schema.optional(Str), addProject: Schema.optional(Str), removeProject: Schema.optional(Str) }),
   triggers: CONFIG.autoDispatch ? [every(CONFIG.interval)] : [],
 }, Effect.fn(function* (tick, run) {

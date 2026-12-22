@@ -127,6 +127,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "openCodeFreeCooldownHours": {
+          "type": "integer", "minimum": 0, "maximum": 720, "default": 0,
+          "description": "Hours to skip OpenCode Free profiles after explicit quota exhaustion on this host. Zero disables the cooldown."
+        },
         "profile": {
           "type": "array",
           "maxItems": 16,

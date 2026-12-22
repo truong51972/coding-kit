@@ -23,11 +23,13 @@ Create `t3-workflow.json` in the repository root. Use the single current configu
   "$schema": "https://raw.githubusercontent.com/truong51972/coding-kit/main/t3-workflow/work-item-dispatcher/t3-workflow.schema.json",
   "enabled": true,
   "maxWip": 3,
+  "maxReviewWip": 5,
   "routing": {
+    "openCodeFreeCooldownHours": 5,
     "profile": [
-      "[codex]gpt-6-luna:high",
       "[opencode]deepseek-v4.1-flash-free:high",
-      "[opencode]muse-ember-1.1-free:high"
+      "[opencode]muse-ember-1.1-free:high",
+      "[codex]gpt-6-luna:high"
     ]
   }
 }
@@ -79,9 +81,13 @@ The dispatcher inspects remote stable and RC tags and opens a release coordinati
 
 For blocking defects, use native Blocked by links and set the release task to Blocked. With Epic dispatch enabled, put authorized fixes on the same board as direct children, set their estimates, and mark them Ready. The fix must block this release and its author and latest editor must be trusted property sources. Keep agent identities outside this allowlist unless explicitly delegated. Have a trusted planner file approved fixes when the reporter is untrusted. After successful closure the existing release thread resumes with fresh tag information. Keep completed blocker links. Use In Review to await explicit approval of the exact candidate and digests. Never change the version of a running task.
 
+With `maxReviewWip: 5`, reviews have separate capacity even for standalone issues. Five pending reviews stop new launches.
+
 ### Quota routing
 
-Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional. Codex uses `reasoningEffort`, OpenCode uses `variant` and expands unqualified model slugs to `opencode/<model>`. Verify actual model slugs and options on your host. Launch and redispatch use the first profile or the T3 project default when the list is empty. Only tracked, active work can switch profiles on explicit quota exhaustion or model rejection. Ambiguous configuration failures require read-back or operator reconciliation. A persisted chain prevents repeated model attempts and blind retries.
+Set `routing.openCodeFreeCooldownHours` to skip all `[opencode]opencode/*-free` profiles (including shorthand) after explicit quota exhaustion. The first observation starts a host-wide window shared by opted-in projects. The default is 0 (disabled). During the window, launch, redispatch and recovery use the next eligible profile. With only free profiles, new work stays Ready. A rejected model alone does not start a cooldown. Expiry restores the configured order for future selections.
+
+Profiles are ordered `[instance]model:reasoning` strings; reasoning is optional. Codex uses `reasoningEffort`, OpenCode uses `variant` and expands unqualified model slugs to `opencode/<model>`. Verify actual model slugs and options on your host. Launch and redispatch use the first eligible profile or the T3 project default when the list is empty. Only tracked, active work can switch profiles on explicit quota exhaustion or model rejection. Ambiguous configuration failures require read-back or operator reconciliation. A persisted chain prevents repeated model attempts and blind retries.
 
 ### Settled redispatch
 
