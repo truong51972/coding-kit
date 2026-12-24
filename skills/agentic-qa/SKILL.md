@@ -25,30 +25,9 @@ to avoid collisions. Ensure `.agentic-qa/.gitignore` contains a line with
 alone and never commit runs. If local writes are prohibited, keep the same
 checkpoint in the response. Update after each goal and finding.
 
-### Connect to the browser
+### Tech stack
 
-Discover the browser tools exposed in this session before writing scripts.
-Follow the user's browser choice and host routing rules.
-
-- **T3 Code remote sessions** — when the host routes browser work through
-  shared preview, start with `preview_status`. Use `preview_open` if no suitable
-  tab is available. Inspect with `preview_snapshot` (request `includeImage`
-  for visual checks when safe), then use fresh references with `preview_act`.
-  Respect tab ownership and the host's conditions for switching browsers.
-- **Playwright MCP** — when free to choose, prefer its connected browser.
-  Discover its navigation, screenshot, snapshot and interaction tools by
-  capability. Use them directly for the review. A local Playwright package
-  or CLI skill alone does not establish an MCP connection.
-- **Fallback** — if MCP is unavailable and the host permits it, use another
-  approved browser interface in an isolated session. For Playwright CLI,
-  prefer the installed playwright skill's `scripts/playwright_cli.sh` when
-  available. Resolve it relative to that skill's directory, including for
-  project-local installs. Check for `npx` before using the wrapper.
-
-Record the chosen tool in the session. Stay in the same browser context.
-After a switch or reconnect, confirm the target, role and last visible effect
-before continuing. Never assume a local browser shares the remote login.
-Close only tabs you opened and that the user does not need.
+- Web: Playwright CLI (`playwright` skill)
 
 ### Authentication
 
