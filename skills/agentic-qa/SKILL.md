@@ -57,22 +57,21 @@ Assume domain knowledge and no familiarity with the app. Start at the user's
 entry point. Give each goal an observable outcome. Use the requested scope
 first, otherwise default to Standard for an open review.
 
-| Depth | Goals | Approximate UI actions per goal |
-| --- | --- | --- |
-| Quick | 1 | 25 |
-| Standard | 3 | 25 |
-| Deep | 5 | 40 |
+- **Quick** — check the most important user outcome and immediate obstacles.
+- **Standard** — explore the main journeys, including unexpected states and recovery.
+- **Deep** — consider all reachable areas in scope. Form and test new hypotheses
+  as you discover dependencies, inconsistencies and unfamiliar states.
+- **Retest** — reproduce the reported conditions, check the nearest recovery
+  path and directly related behavior, then stop.
 
-Count effective clicks, fills, scrolls, navigation and reloads. Exclude
-failed locators, observation, screenshots and notes. Estimate at goal end. At the limit mark
-unfinished work partial and move on. Use failed when the observed result contradicts the goal, even if all steps ran.
-Reserve blocked for inaccessible prerequisites.
+Treat goals as starting points. Add or revise them as you learn. In open
+Standard and Deep reviews, follow results into subsequent tasks and return
+after leaving to check continuity. Reuse existing data when read-only.
 
-For open Standard and Deep reviews include a goal that uses a previous result
-and one that returns after leaving. Reuse existing data when read-only.
-Finish with up to 15 additional actions in untouched, in-scope areas.
-For a retest, reproduce under the reported conditions, check the nearest
-recovery path and stop. Skip linked goals and the sweep for retests and Quick.
+Mark a goal failed if the outcome contradicts expectations, blocked if a
+prerequisite is inaccessible, and partial if only part was verified.
+A blocked path still leaves room to explore safe alternatives and adjacent
+features within scope.
 
 ## Explore as a user
 
@@ -94,7 +93,9 @@ Report each failed row separately, even when both belong to one goal.
   on each new screen or meaningful state when safe. Prefer the latest image,
   revisiting older ones for comparison. Use snapshots for interaction only,
   refresh references after navigation or UI changes, and scroll to offscreen
-  controls before use. If images are unavailable, disclose this and limit
+  controls before use. If sensitive data is present, capture a safe element
+  or mask private regions before capture. Continue inspecting safe areas.
+  If images are unavailable, disclose this and limit
   conclusions to accessible behavior and measured layout.
 - Predict the expected result in a short sentence before navigation or a
   change to data. Record that prediction only for discrepancies. Compare
@@ -120,18 +121,36 @@ For example, after a passing upload check, leave and return through navigation.
 Can the user find and use the file? Check the workspace and active filters
 before claiming data loss. Describe the search effort even if the file exists.
 
-### Deep variations and visual review
+### Follow the evidence
 
-In Deep, try one meaningful variation per completed core journey within its
-action budget. Choose based on what you saw, such as correcting unexpected
-input, cancelling midway or recovering after interruption. Skip unsafe or
-irrelevant variations. Record the outcome or reason for skipping.
+After success, ask what might change the outcome. After a surprise, decide
+what observation would distinguish competing explanations. Follow promising
+leads even when the original goal is complete. Choose questions that fit
+the screen, for example:
+
+- Would a newcomer discover the next step from this empty state?
+- What survives a cancellation, interrupted edit or return visit?
+- Do summaries agree with detail views and the data just entered?
+- Could a keyboard user recover from invalid input without starting over?
+- Which extra steps or ambiguous messages make the result hard to trust?
+
+Use these as prompts. Skip irrelevant probes and avoid repeating equivalent
+actions that yield no new evidence.
+
+### Visual review and stopping
 
 After functional exploration in Standard and Deep, revisit representative
 screens for a dedicated visual review. Compare desktop and narrow views
 where available. Assess hierarchy, readability, spacing, consistency, balance
 and polish. Record the widths and how specific visual choices help or hinder
 the task. Disclose missing views. Keep retests focused on the reported path.
+
+Before ending an open review, consider what a real user would try next,
+which assumptions remain untested and which areas received only a glance.
+Continue while safe, relevant exploration could materially change your
+assessment. Finish when you have considered the reachable scope for the
+selected mode and further probes are unlikely to add insight, or when an
+external constraint prevents progress. Record why you stopped and any gaps.
 
 ## Record and hand off
 
@@ -147,7 +166,10 @@ with the final role, observed outcomes and remaining records. Verify each ID,
 type, evidence and bug severity. Check redaction and language.
 Respond in the user's language with the main impact, goal outcomes, separate
 automation health, limitations, cleanup and self-contained findings with
-reproduction details. Say when no findings were observed. No separate report file.
+reproduction details. For open reviews, briefly assess the experience from
+observed first impressions, discoverability, friction, visual quality and
+trust. Explain which improvement would help the user most when supported by
+evidence. Say when no findings were observed. No separate report file.
 
 For open exploration, defer tracker searches until you have independent
 findings. For retests, read the reported conditions first. File issues only
