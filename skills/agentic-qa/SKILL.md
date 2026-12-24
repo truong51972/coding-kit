@@ -40,7 +40,10 @@ Follow the user's browser choice and host routing rules.
   capability. Use them directly for the review. A local Playwright package
   or CLI skill alone does not establish an MCP connection.
 - **Fallback** — if MCP is unavailable and the host permits it, use another
-  approved browser interface such as Playwright CLI in an isolated session.
+  approved browser interface in an isolated session. For Playwright CLI,
+  prefer the installed playwright skill's `scripts/playwright_cli.sh` when
+  available. Resolve it relative to that skill's directory, including for
+  project-local installs. Check for `npx` before using the wrapper.
 
 Record the chosen tool in the session. Stay in the same browser context.
 After a switch or reconnect, confirm the target, role and last visible effect
