@@ -148,15 +148,7 @@ function failureCategory(value) {
 const knownSyncErrors = new Set([
   "Incomplete or changed dependency list", "Incomplete dependency data",
   "Invalid GitHub pagination response", "Invalid pagination cursor", "Project item changed",
-  "Missing Priority item", "Unknown or ambiguous Project Priority", "Existing Priority conflict",
-  "Issue not found", "Invalid relationship issue", "Circular dependency", "Dependency graph too large to verify",
-  "Self dependency", "Self parent", "Existing parent conflict", "Invalid parent hierarchy",
-  "Existing Type conflict", "Unknown or ambiguous native Type", "Relationship target is active",
-  "Property source changed", "Self relationship", "Project closed",
-  "Invalid Backlog Properties syntax", "Duplicate Backlog Properties", "Empty Backlog Properties",
-  "Invalid scalar property", "Expected same-repository #issue reference",
-  "Duplicate relationship or multiple parents", "Missing issue body",
-  "Use final ### Backlog Properties with flat bullets"
+  "Project closed"
 ]);
 // Keep the journal useful without exposing arbitrary external error text.
 const knownJournalErrors = new Set([
@@ -433,11 +425,16 @@ async function hostTrust() {
   const ids = process.env.T3_DISPATCH_COMMENT_AUTHOR_IDS;
   const authors = process.env.T3_DISPATCH_PROPERTY_AUTHORS;
   const commentAuthorIds = ids === undefined ? [actor.id] : ids.split(",").map(v => Number(v.trim()));
-  const propertyAuthors = authors === undefined ? [actor.login] : authors.split(",").map(v => v.trim());
+  const releaseFixAuthors = authors === undefined ? [actor.login] : authors.split(",").map(v => v.trim());
   if (!commentAuthorIds.every(id => Number.isSafeInteger(id) && id > 0) ||
-      !propertyAuthors.every(login => /^[a-zA-Z0-9-]+$/.test(login)))
+      !releaseFixAuthors.every(login => /^[a-zA-Z0-9-]+$/.test(login)))
     throw new Error("Invalid host trust configuration");
-  return {commentAuthorIds, propertyAuthors};
+  return {commentAuthorIds, releaseFixAuthors};
+}
+function trustedReleaseFixSource(reg, issue) {
+  const allowed = reg.trust.releaseFixAuthors.map(norm);
+  return allowed.includes(norm(issue.author?.login)) &&
+    (!issue.lastEditedAt || allowed.includes(norm(issue.editor?.login)));
 }
 async function discoverProject(project, config, trust) {
   const p = config.policy;
@@ -601,288 +598,6 @@ async function dependencies(issueId) {
     throw new Error("Incomplete dependency data");
   return nodes;
 }
-// Backlog Properties is a one-shot import contract for clients that cannot
-// write native GitHub metadata. Never interpret arbitrary prose or run commands
-// from an issue body. See README for the exact grammar and recovery semantics.
-const propertyKeys = ["Type", "Priority", "Blocked by", "Blocking", "Parent issue", "Sub-issues"];
-function propertySection(body) {
-  if (typeof body !== "string") throw new Error("Missing issue body");
-  const lines = body.split(/\r?\n/);
-  let fence = null, htmlComment = false, start = -1;
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (fence) {
-      const close = /^ {0,3}(\x60{3,}|~{3,})[ \t]*$/.exec(line);
-      if (close && close[1][0] === fence[0] && close[1].length >= fence.length) fence = null;
-      continue;
-    }
-    if (htmlComment) { if (line.includes("-->")) htmlComment = false; continue; }
-    const open = /^ {0,3}(\x60{3,}|~{3,})/.exec(line);
-    if (open) { fence = open[1]; continue; }
-    if (line.includes("<!--")) { htmlComment = !line.slice(line.indexOf("<!--") + 4).includes("-->"); continue; }
-    if (/^#{2,3} Backlog Properties[ \t]*$/i.test(line)) {
-      if (start !== -1) throw new Error("Duplicate Backlog Properties");
-      if (!line.startsWith("### ")) throw new Error("Use final ### Backlog Properties with flat bullets");
-      start = i;
-    }
-  }
-  if (start === -1) return null;
-  return { lines, start, end: lines.length };
-}
-function parseBacklogProperties(body) {
-  const section = propertySection(body);
-  if (!section) return null;
-  const entries = [], seen = new Set();
-  for (let i = section.start + 1; i < section.end; i++) {
-    const line = section.lines[i].trim();
-    if (!line) continue;
-    const match = /^- ([^:]+): (.+)$/.exec(line);
-    if (!match || !propertyKeys.includes(match[1]) || seen.has(match[1]))
-      throw new Error("Invalid Backlog Properties syntax");
-    const [, key, raw] = match;
-    const scalar = key === "Type" || key === "Priority";
-    let value;
-    if (scalar) {
-      if (!/^[A-Za-z0-9][A-Za-z0-9 _.-]{0,79}$/.test(raw.trim())) throw new Error("Invalid scalar property");
-      value = raw.trim();
-    } else {
-      value = raw.split(",").map(ref => {
-        const m = /^#([1-9]\d*)$/.exec(ref.trim());
-        if (!m || !validNumber(Number(m[1]))) throw new Error("Expected same-repository #issue reference");
-        return Number(m[1]);
-      });
-      if (new Set(value).size !== value.length || (key === "Parent issue" && value.length !== 1))
-        throw new Error("Duplicate relationship or multiple parents");
-    }
-    seen.add(key); entries.push({ key, value, line: i });
-  }
-  if (!entries.length) throw new Error("Empty Backlog Properties");
-  return { ...section, entries };
-}
-function remainingBody(parsed, verified, original) {
-  if (!verified.size) return original;
-  const separator = original.includes("\r\n") ? "\r\n" : "\n";
-  const before = parsed.lines.slice(0, parsed.start);
-  const pending = [];
-  for (const entry of parsed.entries) {
-    const done = verified.get(entry.key);
-    if (done === true) continue;
-    if (done instanceof Set) {
-      const refs = entry.value.filter(n => !done.has(n));
-      if (refs.length) pending.push("- " + entry.key + ": " + refs.map(n => "#" + n).join(", "));
-    } else pending.push(parsed.lines[entry.line]);
-  }
-  // Only the final import block is rewritten; the rest of the issue stays untouched.
-  if (!pending.length) return before.join(separator);
-  return [...before, "### Backlog Properties", "", ...pending, ""].join(separator);
-}
-function trustedPropertySource(reg, issue) {
-  const allowed = reg.trust.propertyAuthors.map(norm);
-  return allowed.includes(norm(issue.author?.login)) &&
-    (!issue.lastEditedAt || allowed.includes(norm(issue.editor?.login)));
-}
-async function propertyIssue(id) {
-  const data = await graphql("query ($id: ID!) { node(id: $id) { ... on Issue { id number state body author { login } editor { login } lastEditedAt repository { nameWithOwner } issueType { id name } parent { id } } } }", { id });
-  if (data.node?.id !== id) throw new Error("Issue not found");
-  return data.node;
-}
-async function resolveIssue(reg, n) {
-  const [owner, name] = reg.repo.split("/");
-  // gh -f always sends strings; GraphQL Int must be passed as a typed value.
-  // Validated integer interpolation is limited to the issue number.
-  const data = await graphql("query ($owner: String!, $name: String!) { repository(owner: $owner, name: $name) { issue(number: " + n + ") { id number repository { nameWithOwner } } } }", { owner, name });
-  const issue = data.repository?.issue;
-  if (!validNumber(n) || issue?.number !== n || !issue.id ||
-      norm(issue.repository?.nameWithOwner) !== norm(reg.repo)) throw new Error("Invalid relationship issue");
-  return issue.id;
-}
-async function assertNoDependencyCycle(issue, blocker) {
-  const visited = new Set(), stack = [blocker];
-  while (stack.length) {
-    const id = stack.pop();
-    if (id === issue) throw new Error("Circular dependency");
-    if (visited.has(id)) continue;
-    if (visited.size >= 500) throw new Error("Dependency graph too large to verify");
-    visited.add(id);
-    for (const dep of await dependencies(id)) stack.push(dep.id);
-  }
-}
-async function addDependency(issue, blocker) {
-  if (issue === blocker) throw new Error("Self dependency");
-  const has = deps => deps.some(d => d.id === blocker);
-  if (has(await dependencies(issue))) return;
-  await assertNoDependencyCycle(issue, blocker);
-  await mutateAndVerify(
-    () => graphql("mutation ($issue: ID!, $blocker: ID!) { addBlockedBy(input: {issueId: $issue, blockingIssueId: $blocker}) { issue { id } } }", { issue, blocker }),
-    () => dependencies(issue), has, "Dependency not verified");
-}
-async function addParent(parent, child) {
-  if (parent === child) throw new Error("Self parent");
-  const current = await propertyIssue(child);
-  if (current.parent?.id === parent) return;
-  if (current.parent) throw new Error("Existing parent conflict");
-  const seen = new Set([child]);
-  for (let id = parent; id;) {
-    if (seen.has(id) || seen.size >= 500) throw new Error("Invalid parent hierarchy");
-    seen.add(id); id = (await propertyIssue(id)).parent?.id;
-  }
-  await mutateAndVerify(
-    () => graphql("mutation ($parent: ID!, $child: ID!) { addSubIssue(input: {issueId: $parent, subIssueId: $child, replaceParent: false}) { issue { id } } }", { parent, child }),
-    () => propertyIssue(child), current => current.parent?.id === parent, "Parent not verified");
-}
-async function syncType(reg, issueId, value, metadata) {
-  const current = await propertyIssue(issueId);
-  if (current.issueType) {
-    if (norm(current.issueType.name) !== norm(value)) throw new Error("Existing Type conflict");
-    return;
-  }
-  const [owner, name] = reg.repo.split("/");
-  const types = await (metadata.types ??= pages(async after => (await graphql("query ($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { issueTypes(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { id name isEnabled } } } }", { owner, name, ...(after ? { after } : {}) })).repository?.issueTypes));
-  const matches = types.filter(t => t?.isEnabled && norm(t.name) === norm(value));
-  if (matches.length !== 1) throw new Error("Unknown or ambiguous native Type");
-  await mutateAndVerify(
-    () => graphql("mutation ($issue: ID!, $type: ID!) { updateIssue(input: {id: $issue, issueTypeId: $type}) { issue { id } } }", { issue: issueId, type: matches[0].id }),
-    () => propertyIssue(issueId), actual => actual.issueType?.id === matches[0].id, "Type not verified");
-}
-async function syncPriority(reg, itemId, value, metadata) {
-  const field = (await (metadata.priority ??= graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2 { field(name: $name) { ... on ProjectV2SingleSelectField { id options { id name } } } } } }", { id: reg.boardId, name: policy(reg).priorityField }))).node?.field;
-  const matches = field?.options?.filter(o => norm(o.name) === norm(value)) ?? [];
-  if (!field?.id || matches.length !== 1) throw new Error("Unknown or ambiguous Project Priority");
-  const read = async () => {
-    const node = (await graphql("query ($id: ID!, $name: String!) { node(id: $id) { ... on ProjectV2Item { id fieldValueByName(name: $name) { ... on ProjectV2ItemFieldSingleSelectValue { optionId name } } } } }", { id: itemId, name: policy(reg).priorityField })).node;
-    if (node?.id !== itemId) throw new Error("Missing Priority item");
-    return node.fieldValueByName;
-  };
-  const current = await read();
-  if (current && current.optionId !== matches[0].id) throw new Error("Existing Priority conflict");
-  if (!current) await mutateAndVerify(
-    () => graphql("mutation ($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }", { project: reg.boardId, item: itemId, field: field.id, option: matches[0].id }),
-    read, actual => actual?.optionId === matches[0].id, "Priority not verified");
-}
-async function applyRelationship(reg, item, key, other, boardItems) {
-  const id = item.content.id;
-  // Inverse relationships can affect another work item's eligibility.
-  // Re-read its status rather than relying on the tick's discovery snapshot.
-  if (["Blocking", "Sub-issues", "Parent issue"].includes(key)) {
-    const target = boardItems.find(i => i.content?.id === other);
-    if (target && [norm(policy(reg).inProgressStatus), norm(policy(reg).reviewStatus)].includes(norm((await readItem(reg, target.id)).fieldValueByName?.name)))
-      throw new Error("Relationship target is active");
-  }
-  if (key === "Blocked by") await addDependency(id, other);
-  else if (key === "Blocking") await addDependency(other, id);
-  else if (key === "Parent issue") await addParent(other, id);
-  else if (key === "Sub-issues") await addParent(id, other);
-}
-async function syncBacklogProperties(reg) {
-  const items = await projectItems(reg), results = [], pending = [], metadata = {};
-  let graphUncertain = false;
-  for (const item of items) {
-    if (!planningItem(reg, item)) continue;
-    let parsed;
-    try { parsed = parseBacklogProperties(item.content.body); }
-    catch (error) {
-      results.push({ issueNumber: item.content.number, error: "Invalid Backlog Properties: " + safeReason(error) });
-      continue;
-    }
-    if (!parsed) continue;
-    const result = { issueNumber: item.content.number, synced: [] };
-    results.push(result);
-    pending.push({ item, parsed, result });
-  }
-  // Preflight independent reads with a bounded pool and resolve each reference once per tick.
-  const checkSource = async item => {
-    const current = await readItem(reg, item.id);
-    if (!planningItem(reg, current) || current.content.body !== item.content.body || !trustedPropertySource(reg,current.content))
-      throw new Error("Property source changed");
-    return current;
-  };
-  const valid = (await mapReads(pending, async entry => {
-    try { await checkSource(entry.item); return entry; }
-    catch (error) {
-      entry.result.error = "Backlog Properties source changed or is not trusted: " + safeReason(error);
-      return null;
-    }
-  })).filter(Boolean);
-  const refs = [...new Set(valid.flatMap(({ parsed }) => parsed.entries.flatMap(e => Array.isArray(e.value) ? e.value : [])))];
-  const resolved = new Map(await mapReads(refs, async number => {
-    try { return [number, { id: await resolveIssue(reg, number) }]; }
-    catch (error) { return [number, { error: safeReason(error) }]; }
-  }));
-  // Serialize mutations so cycle checks always see earlier verified graph changes.
-  for (const { item, parsed, result } of valid) {
-    const invalid = parsed.entries.flatMap(e => Array.isArray(e.value) ? e.value : [])
-      .filter(n => n === item.content.number || !resolved.get(n)?.id);
-    if (invalid.length) {
-      result.error = "Invalid Backlog Properties relationship reference: " + invalid.map(n =>
-        "#" + n + " (" + (n === item.content.number ? "self relationship" : resolved.get(n)?.error) + ")").join(", ");
-      continue;
-    }
-    const verified = new Map(), failed = [];
-    for (const property of parsed.entries) {
-      const { key, value } = property;
-      if (!Array.isArray(value)) {
-        try {
-          const current = await checkSource(item);
-          if (key === "Type") await syncType(reg, current.content.id, value, metadata);
-          else await syncPriority(reg, current.id, value, metadata);
-          verified.set(key, true);
-        } catch (error) { failed.push(key + ": " + safeReason(error)); }
-        continue;
-      }
-      const done = new Set();
-      for (const number of value) {
-        if (graphUncertain) {
-          failed.push(key + " #" + number + ": deferred after uncertain graph operation");
-          continue;
-        }
-        try {
-          const current = await checkSource(item);
-          await applyRelationship(reg, current, key, resolved.get(number).id, items);
-          done.add(number);
-        } catch (error) {
-          failed.push(key + " #" + number + ": " + safeReason(error));
-          // A failed verification can leave an unknown graph mutation in flight.
-          // Do not perform further graph writes until it is reconciled. A deterministic
-          // rejection (e.g. active target, cycle) has not changed the graph and may continue.
-          if (error instanceof SyncError || !knownSyncErrors.has(error?.message) ||
-              /dependency list|dependency data|pagination|Project item changed|Property source changed/i.test(error.message)) {
-            graphUncertain = true;
-          }
-        }
-      }
-      if (done.size) verified.set(key, done.size === value.length ? true : done);
-    }
-    if (verified.size) {
-      // GitHub has no body CAS. Re-read immediately; do not overwrite changed input.
-      const latest = await propertyIssue(item.content.id);
-      if (latest.state !== "OPEN" || latest.body !== item.content.body || !trustedPropertySource(reg,latest)) {
-        result.error = "Body changed; verified native changes retained, metadata not removed"; continue;
-      }
-      const body = remainingBody(parsed, verified, latest.body);
-      try {
-        await mutateAndVerify(
-          () => graphql("mutation ($issue: ID!, $body: String!) { updateIssue(input: {id: $issue, body: $body}) { issue { id } } }", { issue: item.content.id, body }),
-          () => propertyIssue(item.content.id), actual => actual.body === body, "Metadata cleanup not verified");
-        result.synced = [...verified].filter(([, value]) => value === true).map(([key]) => key);
-        const partial = [...verified].filter(([, value]) => value instanceof Set);
-        if (partial.length) result.syncedRelationships = Object.fromEntries(partial.map(([key, value]) => [key, [...value]]));
-      } catch (error) {
-        result.error = "Metadata cleanup not verified: " + safeReason(error);
-        if (failed.length) result.details = failed;
-        continue;
-      }
-    }
-    if (failed.length) {
-      result.error = "Backlog Properties not synced: " + failed.join("; ");
-      result.details = failed;
-    }
-  }
-  return results;
-}
-function pendingProperties(reg, items) {
-  return items.some(item => planningItem(reg, item) && propertySection(item.content.body));
-}
-
 function eligibility(reg, item, deps) {
   if (!candidate(reg, item)) return false;
   return (norm(item.fieldValueByName.name) !== norm(policy(reg).blockedStatus) || deps.length > 0) &&
@@ -979,7 +694,6 @@ function validChildren(reg,parent,children) {
 }
 async function syncScopes(reg,items,tracked) {
   const approved=[];
-  if (pendingProperties(reg,items)) return approved;
   for (const parent of items) {
     if (!parent.content || parent.content.parent || parent.release?.text ||
         norm(parent.content.repository.nameWithOwner)!==norm(reg.repo)) continue;
@@ -1080,7 +794,7 @@ async function epicPlans(reg,items,tracked,approved) {
       }
       const candidates = [];
       for (const i of children) {
-        if (releaseVersion && managedItem(reg,i) && norm(statusOf(i))===norm(p.readyStatus) && !trustedPropertySource(reg,i.content)) {
+        if (releaseVersion && managedItem(reg,i) && norm(statusOf(i))===norm(p.readyStatus) && !trustedReleaseFixSource(reg,i.content)) {
           report("Release fix requires trusted approval for #"+i.content.number);
           continue;
         }
@@ -1112,7 +826,7 @@ async function epicPlans(reg,items,tracked,approved) {
 async function completeEpic(reg,parent,children) {
   const current = await projectItems(reg);
   const fresh = current.find(i=>i.id===parent.id);
-  if (!managedItem(reg,fresh) || fresh.release?.text || fresh.content.parent || propertySection(fresh.content.body) || norm(statusOf(fresh))!==norm(policy(reg).inProgressStatus) ||
+  if (!managedItem(reg,fresh) || fresh.release?.text || fresh.content.parent || norm(statusOf(fresh))!==norm(policy(reg).inProgressStatus) ||
       fresh.content.subIssues.totalCount!==children.length ||
       scopeKey(reg,fresh,childRows(current,fresh))!==scopeKey(reg,parent,children) ||
       !childRows(current,fresh).every(i=>completed(i.content)) ||
@@ -1147,19 +861,18 @@ function groupRows(reg,board,group) {
 async function resumeGroup(reg,board,state) {
   const p=policy(reg), group=state.group;
   const rows=groupRows(reg,board,group);
-  if (!rows || pendingProperties(reg,board)) return;
+  if (!rows) return;
   const request=rows.find(i=>norm(statusOf(i))===norm(p.readyStatus)) ??
     rows.find(i=>norm(statusOf(i))===norm(p.blockedStatus));
   if (!request || rows.some(i=>![p.readyStatus,p.blockedStatus,p.inProgressStatus,p.reviewStatus].map(norm).includes(norm(statusOf(i))))) return;
   const parent=board.find(i=>i.id===group.parentId);
-  if (propertySection(parent.content.body)) return;
   const gates=await dependencies(parent.content.id);
-  if (group.releaseVersion ? rows.some(i=>!trustedPropertySource(reg,i.content) || !gates.some(d=>d.id===i.content.id && d.state==="OPEN")) :
+  if (group.releaseVersion ? rows.some(i=>!trustedReleaseFixSource(reg,i.content) || !gates.some(d=>d.id===i.content.id && d.state==="OPEN")) :
       !gates.every(completed)) return;
   const prior=new Set(), members=[];
   for (const i of rows) {
     const deps=await dependencies(i.content.id);
-    if (propertySection(i.content.body) || !deps.every(d=>completed(d) || (d.state==="OPEN" && prior.has(d.id)))) return;
+    if (!deps.every(d=>completed(d) || (d.state==="OPEN" && prior.has(d.id)))) return;
     if (norm(statusOf(i))===norm(p.blockedStatus) && !deps.some(completed)) return;
     prior.add(i.content.id);
     members.push(groupMember({...i,deps}));
@@ -1190,8 +903,8 @@ async function checkGroup(reg,group,claimed=0) {
   if (claimed>0 && claimed<group.members.length && !group.releaseVersion) {
     const m=group.members[claimed];
     const [parent,i]=await Promise.all([readItem(reg,group.parentId),readItem(reg,m.itemId)]);
-    if (!activeParent(reg,[],parent,group) || propertySection(parent.content.body) ||
-        !availableChild(reg,i) || propertySection(i.content.body) || norm(statusOf(i))!==norm(m.status) ||
+    if (!activeParent(reg,[],parent,group) ||
+        !availableChild(reg,i) || norm(statusOf(i))!==norm(m.status) ||
         i.content.parent?.id!==parent.content.id || JSON.stringify(memberKey(i))!==JSON.stringify(m.key)) return false;
     const [gates,deps]=await Promise.all([dependencies(parent.content.id),dependencies(i.content.id)]);
     const prior=new Set(group.members.slice(0,claimed).map(member=>member.key[0]));
@@ -1201,8 +914,7 @@ async function checkGroup(reg,group,claimed=0) {
   const items = await projectItems(reg);
   const parent = items.find(i=>i.id===group.parentId);
   const p = policy(reg);
-  if (!p.epicDispatch || !activeParent(reg,items,parent,group) || pendingProperties(reg,items) ||
-      propertySection(parent.content.body)) return false;
+  if (!p.epicDispatch || !activeParent(reg,items,parent,group)) return false;
   const children = childRows(items,parent);
   if (children.length!==parent.content.subIssues.totalCount ||
       scopeKey(reg,parent,children)!==group.scope) return false;
@@ -1211,10 +923,10 @@ async function checkGroup(reg,group,claimed=0) {
   const prior = new Set();
   for (const [index,m] of group.members.entries()) {
     const i = children.find(i=>i.id===m.itemId);
-    if (!i || i.content.number!==m.issueNumber || propertySection(i.content.body) ||
+    if (!i || i.content.number!==m.issueNumber ||
         norm(statusOf(i))!==norm(index<claimed?p.inProgressStatus:m.status) ||
         !availableChild(reg,{...i,fieldValueByName:{name:m.status}})) return false;
-    if (group.releaseVersion && (!trustedPropertySource(reg,i.content) || norm(m.status)!==norm(p.readyStatus) ||
+    if (group.releaseVersion && (!trustedReleaseFixSource(reg,i.content) || norm(m.status)!==norm(p.readyStatus) ||
         !deps.some(d=>d.id===i.content.id && d.state==="OPEN"))) return false;
     const blockers = await dependencies(i.content.id);
     if (fingerprint(blockers)!==m.fingerprint ||
@@ -1281,8 +993,6 @@ function releaseBrief(reg,n,release) {
 
 async function eligibleItems(reg, items, tracked = [], approved=[]) {
   items ??= await projectItems(reg);
-  if (pendingProperties(reg, items))
-    return { eligible: [], errors: [{ repository: reg.repo, error: "Backlog Properties still pending on board" }] };
   const diagnostics=[];
   for (const i of items) {
     if (!planningItem(reg,i) || norm(statusOf(i))===norm(policy(reg).backlogStatus)) continue;
@@ -1664,8 +1374,7 @@ async function preflight(reg, item) {
   if (item.group) return await checkGroup(reg,item.group) ? undefined : skipPrefix+"Epic group changed";
   // Expected eligibility drift is not an execution failure.
   // External failures and malformed metadata remain errors.
-  const board=await projectItems(reg);
-  if (pendingProperties(reg,board)) return skipPrefix + "Pending board metadata";
+  const board = item.releaseVersion ? await projectItems(reg) : undefined;
   let current;
   try { current = await readItem(reg,item.itemId); }
   catch (error) {
@@ -1676,7 +1385,7 @@ async function preflight(reg, item) {
   if ((current.release?.text || undefined)!==item.releaseVersion ||
       (item.releaseVersion && !uniqueRelease(reg,board,current))) return skipPrefix+"Release scope changed";
   if (!candidate(reg,current) || current.content.number !== item.issueNumber ||
-      norm(statusOf(current)) !== norm(item.status) || propertySection(current.content.body))
+      norm(statusOf(current)) !== norm(item.status))
     return skipPrefix + (isWip(reg,statusOf(current)) ? "Work item changed (WIP)" : "Work item changed");
   const deps = await dependencies(current.content.id);
   if (!eligibility(reg,current,deps) || fingerprint(deps) !== item.fingerprint)
@@ -1752,7 +1461,7 @@ async function activateEpic(reg,group) {
   const parent=await readItem(reg,group.parentId);
   if (norm(statusOf(parent))!==norm(policy(reg).readyStatus)) return;
   const board=[parent,...await mapReads(group.members,m=>readItem(reg,m.itemId))];
-  if (!propertySection(parent.content.body) && groupRows(reg,board,group) &&
+  if (groupRows(reg,board,group) &&
       (await dependencies(parent.content.id)).every(completed)) await setInProgress(reg,parent.id);
 }
 function recoverLaunch(reg,state) {
@@ -2172,22 +1881,16 @@ function formatDispatcherOutput(rows) {
       "issue-unavailable":"Issue unavailable"}[row.deferred]??row.deferred));
     if(row.skipped)lines.push("SKIPPED: "+row.skipped);
     if(row.event)lines.push("EVENT: "+(eventLabels[row.event]??row.event)+(row.from?" (from "+row.from+")":""));
-    if(row.synced?.length)lines.push("SYNCED: "+row.synced.join(", "));
-    for(const [field,targets] of Object.entries(row.syncedRelationships??{}))
-      lines.push("SYNCED: "+field+" "+targets.map(n=>"#"+n).join(", "));
     if(row.changed===false)lines.push("No registry changes needed.");
     if(row.reason)lines.push(row.reason);
     if(row.blockingReasons?.length)
       lines.push("Blocked by: "+row.blockingReasons.map(reason=>blockerLabels[reason]??reason).join("; "));
-    if(row.details?.length && !row.details.every(detail=>row.error?.includes(detail)))
-      lines.push(...row.details.map(detail=>"Detail: "+detail));
     if(row.help)lines.push(row.help);
     return target+" — "+(lines.length?lines.join("\n  "):"No change.");
   }).join("\n\n");
 }
 function formatDispatchPlan(reg,eligible,tracked,fresh,capacity,repoCapacity,reason) {
   const labels={
-    "metadata-sync-blocked":"Backlog metadata sync blocks dispatch",
     "eligibility-lookup-failed":"Eligibility lookup failed",
     "no-eligible-items":"No eligible work items",
     "wip-capacity-exhausted":"WIP capacity exhausted",
@@ -2216,13 +1919,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     const reg=e.registration;
     const denied=policy(reg).missingDelegation;
     if (denied) out.push({repository:reg.repo,error:"Missing host Epic delegation in T3_DISPATCH_EPIC_REPOS"});
-    const synced=denied ? {outcome:"done",value:[]} : yield* step.try("sync-backlog-properties-"+reg.repo,{returns:Json},io(()=>syncBacklogProperties(reg), "Sync backlog metadata"));
-    const syncOk=synced.outcome==="done" && !synced.value.some(x=>x.error);
-    if (synced.outcome==="done") out.push(...synced.value.map(x=>({repository:reg.repo,...x})));
-    else out.push({repository:reg.repo,error:"Backlog Properties sync failed"});
-    const observed=yield* step.try("read-board-"+reg.repo,{returns:Json},io(()=>syncOk && synced.value.some(x=>x.synced?.length)
-      ? verifyRead(()=>projectItems(reg),items=>!pendingProperties(reg,items),"Backlog Properties still pending on board")
-      : projectItems(reg), "Read project board"));
+    const observed=yield* step.try("read-board-"+reg.repo,{returns:Json},io(()=>projectItems(reg), "Read project board"));
     if (observed.outcome!=="done") { capacity=0; out.push({repository:reg.repo,error:"Board lookup failed"}); continue; }
     const items=observed.value;
     const loaded=yield* step.try("tracked-"+reg.repo,{returns:Json},io(()=>listStates(reg.repo),"Read work-item states"));
@@ -2233,30 +1930,28 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     const {used,reviewFull}=countWork(reg,items,tracked);
     capacity-=used;
     if (denied) continue;
-    boards.push({reg,items,tracked,syncOk,remaining:reviewFull ? 0 : policy(reg).maxWip-used});
+    boards.push({reg,items,tracked,remaining:reviewFull ? 0 : policy(reg).maxWip-used});
   }
-  for(const {reg,items,tracked,syncOk,remaining} of boards) {
+  for(const {reg,items,tracked,remaining} of boards) {
     let repoCapacity=remaining;
     const consume = (n=1) => { capacity-=n; repoCapacity-=n; };
     const canDispatch = () => capacity>0 && repoCapacity>0;
     let eligible=[], eligibilityFailed=false;
-    if(syncOk) {
-      const scopes=yield* step.try("scopes-"+reg.repo,{returns:Json},io(()=>
-        policy(reg).epicDispatch ? syncScopes(reg,items,tracked) : Promise.resolve([]),"Record verified Epic selections"));
-      if (scopes.outcome!=="done") out.push({repository:reg.repo,error:"Epic selection failed. Inspect scope files"});
-      const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},
-        io(()=>eligibleItems(reg,items,tracked,scopes.value ?? []),"Scan eligibility"));
-      if(scan.outcome==="done") {
-        eligible=scan.value.eligible;
-        out.push(...scan.value.errors);
-        for (const {parent,children} of scan.value.completions ?? []) {
-          const issueNumber=parent.content.number;
-          const done=yield* step.try("complete-"+reg.repo+"-"+issueNumber,{returns:Json},
-            io(async()=>!!await completeEpic(reg,parent,children),"Verify and complete Epic"));
-          out.push({repository:reg.repo,issueNumber,...(done.value ? {event:"epic-completed"} : {error:"Epic completion not verified"})});
-        }
-      } else { eligibilityFailed=true; out.push({repository:reg.repo,error:"Eligibility lookup failed"}); }
-    }
+    const scopes=yield* step.try("scopes-"+reg.repo,{returns:Json},io(()=>
+      policy(reg).epicDispatch ? syncScopes(reg,items,tracked) : Promise.resolve([]),"Record verified Epic selections"));
+    if (scopes.outcome!=="done") out.push({repository:reg.repo,error:"Epic selection failed. Inspect scope files"});
+    const scan=yield* step.try("eligible-"+reg.repo,{returns:Json},
+      io(()=>eligibleItems(reg,items,tracked,scopes.value ?? []),"Scan eligibility"));
+    if(scan.outcome==="done") {
+      eligible=scan.value.eligible;
+      out.push(...scan.value.errors);
+      for (const {parent,children} of scan.value.completions ?? []) {
+        const issueNumber=parent.content.number;
+        const done=yield* step.try("complete-"+reg.repo+"-"+issueNumber,{returns:Json},
+          io(async()=>!!await completeEpic(reg,parent,children),"Verify and complete Epic"));
+        out.push({repository:reg.repo,issueNumber,...(done.value ? {event:"epic-completed"} : {error:"Epic completion not verified"})});
+      }
+    } else { eligibilityFailed=true; out.push({repository:reg.repo,error:"Eligibility lookup failed"}); }
     for(const s of tracked) {
       const item=items.find(i=>i.id===s.itemId), ready=eligible.find(i=>i.issueNumber===s.issueNumber);
       const counted=!!s.group && s.group.members.some(m=>items.some(i=>i.id===m.itemId && managedItem(reg,i) &&
@@ -2300,7 +1995,7 @@ const dispatchTick = Effect.fn(function* (tick, run) {
     const existing=occupied(tracked);
     const plan=yield* step.try("dispatch-plan-"+reg.repo,{returns:Str},io(async()=>{
       const fresh=eligible.filter(i=>!existing.has(i.issueNumber)).length;
-      const reason=!syncOk?"metadata-sync-blocked":eligibilityFailed?"eligibility-lookup-failed":
+      const reason=eligibilityFailed?"eligibility-lookup-failed":
         !eligible.length?"no-eligible-items":!canDispatch()?"wip-capacity-exhausted":
         !fresh?"eligible-items-already-tracked":"fresh-dispatch-available";
       return formatDispatchPlan(reg,eligible.length,eligible.length-fresh,fresh,capacity,repoCapacity,reason);

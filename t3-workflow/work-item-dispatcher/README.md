@@ -79,7 +79,7 @@ Use a Project text field named `Release version` for an owner-selected stable ta
 
 The dispatcher inspects remote stable and RC tags and opens a release coordination thread using the same reservation and recovery mechanisms. The agent reconciles existing attempts before using the next available RC number. The consuming project must supply authorized build, isolated deployment, test and artifact promotion procedures. This workflow does not create infrastructure or grant permission to publish.
 
-For blocking defects, use native Blocked by links and set the release task to Blocked. With Epic dispatch enabled, put authorized fixes on the same board as direct children, set their estimates, and mark them Ready. The fix must block this release and its author and latest editor must be trusted property sources. Keep agent identities outside this allowlist unless explicitly delegated. Have a trusted planner file approved fixes when the reporter is untrusted. After successful closure the existing release thread resumes with fresh tag information. Keep completed blocker links. Use In Review to await explicit approval of the exact candidate and digests. Never change the version of a running task.
+For blocking defects, use native Blocked by links and set the release task to Blocked. With Epic dispatch enabled, put authorized fixes on the same board as direct children, set their estimates, and mark them Ready. The fix must block this release, and its author and latest editor must be on the release-fix allowlist. Keep agent identities outside this allowlist unless explicitly delegated. Have a trusted planner file approved fixes when the reporter is untrusted. After successful closure the existing release thread resumes with fresh tag information. Keep completed blocker links. Use In Review to await explicit approval of the exact candidate and digests. Never change the version of a running task.
 
 With `maxReviewWip: 5`, reviews have separate capacity even for standalone issues. Five pending reviews stop new launches.
 
@@ -99,17 +99,11 @@ Redispatch uses the ordinary native `t3 thread start` base (`origin/<default-bra
 
 The initial brief declares the GHA identity and links the skills; repository policy remains authoritative. Native authenticated human `gh` owns board coordination; GHA owns agent repository writes. Native integrations may use different credentials, so verify their identity separately.
 
-Host trust defaults to native `gh api user`. Optional host allowlists: `T3_DISPATCH_COMMENT_AUTHOR_IDS` and `T3_DISPATCH_PROPERTY_AUTHORS`. Bots are not routed as trusted human feedback. Disable `events.prFeedback` only if native watcher human-feedback delivery is independently verified.
+Host trust defaults to native `gh api user`. The optional `T3_DISPATCH_COMMENT_AUTHOR_IDS` allowlist controls human feedback, and `T3_DISPATCH_PROPERTY_AUTHORS` controls release-fix authors and editors. Bots are not routed as trusted human feedback. Disable `events.prFeedback` only if native watcher human-feedback delivery is independently verified.
 
-## Backlog Properties sync
+## Backlog metadata
 
-### Exact issue-body contract
-
-See [GitHub metadata import contract](../../skills/agentic-sdlc/adapters/github-backlog-import.md).
-
-### Sync and recovery rules
-
-The registered board must already contain the issue. Import trusted metadata into native GitHub fields/relationships; never overwrite conflicts or import Status. Invalid or pending imports block new dispatch for that board. Verify native writes before consuming issue-body metadata.
+Set and verify metadata directly using the [GitHub mapping](../../skills/agentic-sdlc/adapters/github.md#backlog-metadata). When upgrading from a version that imported metadata from issue descriptions, verify that the board's intended issue types, priorities and relationships are already recorded in native fields before resuming dispatch.
 
 ## Persistent mapping and recovery
 

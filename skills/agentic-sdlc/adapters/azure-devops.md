@@ -13,7 +13,7 @@ Discover organization/project/team, Services or Server, process, WIT, workflow, 
 
 - Basic: Issue; Agile: User Story; Scrum: Product Backlog Item; CMMI: Requirement. Discover custom WITs and team-configurable Bug placement.
 - State categories include Proposed, In Progress, Resolved, Completed, Removed where supported. Resolved is not necessarily Done; Removed is not successful completion. Multiple team columns/split columns may share a State; discover approved mappings for all semantic states, including Blocked. Read authoritative State and intended team board independently.
-- Use required Area/Iteration Path without inventing sprints. For feature and task items, Description holds Objective, Scope, Expected. Use native Acceptance Criteria if supported and preserve templates and required fields. Resolve organization/collection-scoped IDs and remote link capabilities. No assumed metadata importer.
+- Use required Area/Iteration Path without inventing sprints. For feature and task items, Description holds Objective, Scope, Expected. Use native Acceptance Criteria if supported and preserve templates and required fields. Resolve organization/collection-scoped IDs and remote link capabilities.
 
 ## Relationships
 

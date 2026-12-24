@@ -15,7 +15,7 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 
 - Status/hierarchy capabilities vary by version, tier and type. Where native statuses are unavailable, use approved mutually exclusive board labels; lists can also represent assignees, milestones or iterations. Open/closed alone is insufficient.
 - If A requires B, A is blocked by B. Native blocking links require Premium/Ultimate; Relates to, mentions and checklists are not blockers. Without supported structured alternatives, automatic dependency recovery is unavailable. A disappearing blocked icon does not prove completion.
-- Resolve project/group-qualified references or stable IDs; local numbers are not globally unique. Preserve templates/required fields; use the core contract in description. No assumed metadata importer.
+- Resolve project/group-qualified references or stable IDs; local numbers are not globally unique. Preserve templates/required fields; use the core contract in description.
 
 ## Change linkage
 

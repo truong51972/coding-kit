@@ -64,9 +64,9 @@ approval before changing an existing contract. For batches, reconcile each
 proposed item with its tracker record before retrying. Verify parent and
 dependency links once the target items exist. Report gaps separately.
 
-Prefer native metadata. If a write is unavailable, use only a documented, supported import contract for pending properties; otherwise report missing capability and owner action. Never recreate verified metadata.
+Write and verify metadata through native tracker fields and relationships. Report any unavailable write and the action needed to complete it. Reuse verified metadata.
 
-Resolve conflicts affecting execution prerequisites before implementing. Tracking-only import failures do not stop directly authorized work; autonomous dispatch retains [coordinator eligibility/import rules](coordinator.md).
+Resolve conflicts affecting execution prerequisites before implementing. Tracking-only write failures do not stop directly authorized work. Autonomous dispatch follows [coordinator eligibility rules](coordinator.md).
 
 ## Readiness
 
