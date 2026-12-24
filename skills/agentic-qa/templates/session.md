@@ -8,8 +8,14 @@
 | --- | --- | --- | --- | --- |
 | | | | | |
 
-Include the sweep when applicable. Append sanitized finding entries here or
-link their files within this run. Update the checkpoint after each goal or finding.
+Update rows in place. Include the sweep when applicable.
+- Deep variation per completed journey — action, result or reason skipped
+- Standard / Deep visual review — screens, widths, observations and gaps
+
+## Findings and history
+
+Keep past obstacles and sanitized finding entries here or link them within
+this run. Preserve first failures after recovery.
 
 ## Changes expected to persist
 
@@ -22,6 +28,8 @@ Recheck each claim against its own evidence before reporting. If evidence
 conflicts, inspect again or mark unknown.
 
 ## Resume checkpoint
+
+Replace this section in place. Keep one current checkpoint.
 
 - Current screen, last confirmed effect, pending submissions and next safe step
 - Test records created, cleanup permission, removed and remaining records
