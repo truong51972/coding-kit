@@ -12,6 +12,7 @@ The goal is not to make agents more autonomous at any cost. It is to make AI-ass
 
 | Skill | Problem it addresses | Approach |
 | --- | --- | --- |
+| [`agentic-qa`](skills/agentic-qa/SKILL.md) | Passing checks can miss obstacles users face. | Explore real user journeys, inspect the interface, and report bugs and enhancements. Optional BDD results provide functional context. |
 | [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Implementation, review, and delivery can drift apart. | Connect tracked work to a change request, distinguish execution from authorization, and verify delivery through project-defined gates. |
 | [`context-management`](skills/context-management/SKILL.md) | Project knowledge decays across sessions, or unverified assumptions become accepted facts. | Load context on demand, reflect on meaningful changes, and keep verified lessons separate from unresolved assumptions. |
 | [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Agent repository writes can be misattributed or fall back to human credentials. | Use explicitly declared, opt-in GitHub App identity profiles with repository-scoped authentication through GHA. |
@@ -119,6 +120,7 @@ coding-kit/
 ├── LICENSE
 ├── .github/workflows/          # Targeted regression checks
 └── skills/
+    ├── agentic-qa/
     ├── agentic-sdlc/
     ├── context-management/
     ├── github-agent-identity/
