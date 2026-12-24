@@ -25,7 +25,30 @@ to avoid collisions. Ensure `.agentic-qa/.gitignore` contains a line with
 alone and never commit runs. If local writes are prohibited, keep the same
 checkpoint in the response. Update after each goal and finding.
 
-Use the approved browser tool, such as Playwright, in an isolated session.
+### Connect to the browser
+
+Discover the browser tools exposed in this session before writing scripts.
+Follow the user's browser choice and host routing rules.
+
+- **T3 Code remote sessions** — when the host routes browser work through
+  shared preview, start with `preview_status`. Use `preview_open` if no suitable
+  tab is available. Inspect with `preview_snapshot` (request `includeImage`
+  for visual checks when safe), then use fresh references with `preview_act`.
+  Respect tab ownership and the host's conditions for switching browsers.
+- **Playwright MCP** — when free to choose, prefer its connected browser.
+  Discover its navigation, screenshot, snapshot and interaction tools by
+  capability. Use them directly for the review. A local Playwright package
+  or CLI skill alone does not establish an MCP connection.
+- **Fallback** — if MCP is unavailable and the host permits it, use another
+  approved browser interface such as Playwright CLI in an isolated session.
+
+Record the chosen tool in the session. Stay in the same browser context.
+After a switch or reconnect, confirm the target, role and last visible effect
+before continuing. Never assume a local browser shares the remote login.
+Close only tabs you opened and that the user does not need.
+
+### Authentication
+
 Prefer a tool-managed saved session for authenticated work. For a login test
 start signed out and use the visible form. For credential entry use only an
 opaque placeholder resolved privately by the tool. Otherwise pause authenticated
