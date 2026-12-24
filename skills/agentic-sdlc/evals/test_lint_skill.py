@@ -71,7 +71,7 @@ class StructureTests(unittest.TestCase):
 
     def test_platform_syntax_in_generic_reference(self):
         for syntax in ("gh pr ready", "glab mr list", "az boards work-item show",
-                       "Closes #123", "Fixes owner/repo#456", "Projects v2", "Backlog Properties"):
+                       "Closes #123", "Fixes owner/repo#456", "Projects v2"):
             with self.subTest(syntax=syntax):
                 self.write("references/review-work.md", f"# Example\n\n{syntax}\n")
                 self.assertTrue(any("platform syntax" in error for error in lint(self.root)))
@@ -104,7 +104,7 @@ class StructureTests(unittest.TestCase):
         self.write_inbound("README.md", "[Skill](skills/agentic-sdlc/SKILL.md)\n")
         self.write_inbound("t3-workflow/work-item-dispatcher/README.md",
                            "[Skill](../../skills/agentic-sdlc/SKILL.md)\n"
-                           "[Import](../../skills/agentic-sdlc/adapters/github-backlog-import.md)\n")
+                           "[GitHub mapping](../../skills/agentic-sdlc/adapters/github.md)\n")
 
     def test_inbound_valid_and_unrelated_links_ignored(self):
         self.valid_inbound_docs()
@@ -124,7 +124,7 @@ class StructureTests(unittest.TestCase):
         self.valid_inbound_docs()
         self.write_inbound("t3-workflow/work-item-dispatcher/README.md",
                            "[Skill](../../skills/agentic-sdlc/SKILL.md)\n")
-        self.assertTrue(any("missing inbound link to adapters/github-backlog-import.md" in error
+        self.assertTrue(any("missing inbound link to adapters/github.md" in error
                             for error in lint_inbound(self.repo, self.root)))
         (self.repo / "README.md").unlink()
         self.assertIn("Missing inbound link source README.md", lint_inbound(self.repo, self.root))

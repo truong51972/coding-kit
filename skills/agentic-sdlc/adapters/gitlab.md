@@ -15,13 +15,13 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 
 - Status/hierarchy capabilities vary by version, tier and type. Where native statuses are unavailable, use approved mutually exclusive board labels; lists can also represent assignees, milestones or iterations. Open/closed alone is insufficient.
 - If A requires B, A is blocked by B. Native blocking links require Premium/Ultimate; Relates to, mentions and checklists are not blockers. Without supported structured alternatives, automatic dependency recovery is unavailable. A disappearing blocked icon does not prove completion.
-- Resolve project/group-qualified references or stable IDs; local numbers are not globally unique. Preserve templates/required fields; use the core contract in description. No assumed metadata importer.
+- Resolve project/group-qualified references or stable IDs; local numbers are not globally unique. Preserve templates/required fields; use the core contract in description.
 
 ## Change linkage
 
 Draft/ready operations use the native MR draft status; follow the shared [implementation procedure](../references/implement-work-item.md).
 
-Use single-item delivery unless the coordinator can verify group ownership and native completion for every member. Associate the implementation item or every member of an authorized group using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
+Associate the implementation item or every member of an authorized group using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
 
 Follow [linkage verification](../references/deliver-change.md#linkage-verification) for pending or unverified readback.
 

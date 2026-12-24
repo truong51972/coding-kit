@@ -25,7 +25,7 @@ async function run(gen) {
 function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   const defs = [], started = [], comments = [], commands = [], journal = new Map();
   const repo = "test/repo", n = 42, url = `https://github.com/${repo}/issues/${n}`;
-  const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],propertyAuthors:[actor.login]} };
+  const project = "/mock", reg = { project, repo, boardId: "board", baseBranch: "main", trust: {commentAuthorIds:[actor.id],releaseFixAuthors:[actor.login]} };
   const root=mkdtempSync(join(tmpdir(),"dispatcher-test-")).replaceAll("\\","/");
   roots.push(root);
   const registryFile=join(root,"work-item-dispatcher","projects.json");
@@ -51,9 +51,6 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
   let failStateRename=false;
   const configs = new Map([[project, {enabled:true}]]), yamlConfigs=new Map();
   const statuses = new Map([[n, "Ready"]]), depMap = new Map(), bodies = new Map(), types = new Map(), priorities = new Map(), parents = new Map(), authors = new Map(), editors = new Map();
-  let failProperty = "", editDuringSync = false;
-  const delays = [], staleDeps = new Map(), staleBodies = new Map();
-  let dependencyLag = 0, bodyLag = 0;
   let failStart = false, failMutation = false, failReadBack = false, failDeps = false, failConfigure = false;
   let readHook = () => {}, threadReadHook = () => {}, dependencyHook = () => {}, failComments = false, failList = false, failPrFeedback = false;
   const updated=new Map(), priorityOptions=[];
@@ -191,61 +188,20 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
           { id: "ready", name: "Ready" }, { id: "progress", name: "In Progress" }, { id: "blocked", name: "Blocked" },
           {id:"backlog",name:"Backlog"}, {id:"review",name:"In Review"},
         ] } }] } } } };
-      else if (query.includes("issueTypes(first:")) {
-        value = { data: { repository: { issueTypes: { pageInfo, nodes: [{ id: "task", name: "Task", isEnabled: true }] } } } };
-      } else if (query.includes("issue(number:")) {
-        const n = Number(/issue\(number: (\d+)\)/.exec(query)[1]);
-        value = { data: { repository: { issue: statuses.has(n) ? issue(n) : null } } };
-      } else if (query.includes("addBlockedBy(input:")) {
-        if (failProperty === "dependency") throw Error("Denied");
-        const number = Number(arg("issue").slice(5)), blocker = arg("blocker");
-        if (dependencyLag) staleDeps.set(number, { value: [...(depMap.get(number) ?? [])], remaining: dependencyLag });
-        depMap.set(number, [...(depMap.get(number) ?? []), { id: blocker, state: "OPEN", stateReason: null }]);
-        if (editDuringSync) bodies.set(number, (bodies.get(number) ?? "") + "\nConcurrent edit");
-        value = { data: { addBlockedBy: { issue: { id: arg("issue") } } } };
-      } else if (query.includes("addSubIssue(input:")) {
-        if (failProperty === "parent") throw Error("Denied");
-        parents.set(Number(arg("child").slice(5)), arg("parent"));
-        value = { data: { addSubIssue: { issue: { id: arg("parent") } } } };
-      } else if (query.includes("updateIssue(input:")) {
-        const number = Number(arg("issue").slice(5));
-        if (arg("type")) {
-          if (failProperty === "type") throw Error("Denied");
-          types.set(number, { id: arg("type"), name: "Task" });
-        } else {
-          if (failProperty === "body") throw Error("Denied");
-          if (bodyLag) staleBodies.set(number, { value: bodies.get(number), remaining: bodyLag });
-          bodies.set(number, arg("body"));
-        }
-        value = { data: { updateIssue: { issue: { id: arg("issue") } } } };
-      } else if (query.includes("field(name: $name)")) {
-        value = { data: { node: { field: { id: "priority", options: [{ id: "p0", name: "P0" }, { id: "p1", name: "P1" }] } } } };
-      } else if (query.includes("fieldValueByName(name: $name)")) {
-        const id = arg("id"), priority = priorities.get(Number(id.slice(4)));
-        value = { data: { node: { id, fieldValueByName: priority ? { optionId: priority, name: priority.toUpperCase() } : null } } };
-      } else if (query.includes("updateProjectV2ItemFieldValue")) {
+      else if (query.includes("updateProjectV2ItemFieldValue")) {
         if (failMutation) throw Error("Denied");
         const id = arg("item");
-        if (arg("field") === "priority") {
-          if (failProperty === "priority") throw Error("Denied");
-          priorities.set(Number(id.slice(4)), arg("option"));
-        } else {
-          assert.equal(arg("field"), "status");
-          assert.equal(arg("option"), "progress");
-          if (!failReadBack) statuses.set(Number(id.slice(4)), "In Progress");
-        }
+        assert.equal(arg("field"), "status");
+        assert.equal(arg("option"), "progress");
+        if (!failReadBack) statuses.set(Number(id.slice(4)), "In Progress");
         value = { data: { updateProjectV2ItemFieldValue: { projectV2Item: { id } } } };
       } else if (query.includes("issueDependenciesSummary")) {
         if (failDeps) throw Error("Dependency access denied");
-        const id = arg("id"), number = Number(id.slice(5)), stale = staleDeps.get(number);
+        const id = arg("id"), number = Number(id.slice(5));
         dependencyHook(number);
-        const deps = stale?.remaining > 0 ? (stale.remaining--, stale.value) : depMap.get(number) ?? [];
+        const deps = depMap.get(number) ?? [];
         value = { data: { node: { id, issueDependenciesSummary: { totalBlockedBy: deps.length },
           blockedBy: { totalCount: deps.length, pageInfo, nodes: deps } } } };
-      } else if (query.includes("on Issue { id number state body")) {
-        const number = Number(arg("id").slice(5)), node = issue(number), stale = staleBodies.get(number);
-        if (stale?.remaining > 0) { stale.remaining--; node.body = stale.value; }
-        value = { data: { node } };
       } else if (query.includes("on ProjectV2Item {")) {
         const number = Number(arg("id").slice(4));
         readHook(number);
@@ -279,8 +235,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
       return {isFile:()=>true,size:100};
     },
     readFile: async p=>p.startsWith(root+"/")?readFile(p,"utf8"):p.endsWith(".yaml")?yamlConfigs.get(p.replace(/\/t3-workflow\.yaml$/,"")):JSON.stringify(configs.get(p.replace(/\/t3-workflow\.json$/,""))),
-    delay: async ms => { delays.push(ms); }, process:{env:mockEnv}, console });
-  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,parseBacklogProperties,remainingBody,syncBacklogProperties,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
+    delay: async () => {}, process:{env:mockEnv}, console });
+  vm.runInContext(source.replaceAll("import.meta.url",JSON.stringify(pathToFileURL(join(root,"work-item-dispatcher.ts")).href)) + '\nglobalThis.api={registry,resolveRepositoryConfig,launch,reconcile,eligibleItems,dependencies,briefFor,readState,writeState,listStates,pages,commentBatch,canRemind,parseProfile,quotaExhausted,dispatchTick,formatDispatcherOutput};', ctx);
   const api=ctx.api, dispatcher=defs.find(d=>d.name==="work-item-dispatcher");
   return {api,advance:ms=>{offset+=ms;},updated,priorityOptions,estimates,delivery,releases,assigned,linked,mockEnv,dispatcher,defs,repo,n,url,reg,started,threads,sent,comments,commands,journal,configs,yamlConfigs,setRegistry,registry:()=>JSON.parse(readFileSync(registryFile,"utf8")),
     onItemRead: hook => { readHook = hook; }, onThreadRead: hook => { threadReadHook = hook; }, onDependencyRead: hook => { dependencyHook = hook; },
@@ -299,10 +255,8 @@ function setup(actor = {id:10101,login:"fixture-owner",type:"User"}) {
     questionAtSend: ()=>{questionAtSend=true;},
     setReady: value => { statuses.clear(); for (const number of value) statuses.set(number, "Ready"); },
     setStatus: (number, status) => statuses.set(number, status), status: number => statuses.get(number),
-    setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents, depMap,
-    delays, setLag: (deps, body) => { dependencyLag = deps; bodyLag = body; },
+    setBody: (n, body) => bodies.set(n, body), body: n => bodies.get(n), types, priorities, parents,
     setAuthor: (n, author) => authors.set(n, author), setEditor: (n, editor) => editors.set(n, editor),
-    failProperty: value => { failProperty = value; }, editDuringSync: () => { editDuringSync = true; },
     setDeps: (number, deps) => depMap.set(number, deps), failMutation: () => { failMutation = true; },
     failReadBack: () => { failReadBack = true; }, failDeps: () => { failDeps = true; },
     failConfigure:(stderr="timeout")=>{failConfigure=stderr;},
@@ -854,210 +808,25 @@ test("pagination rejects missing or repeated cursors", async () => {
   await assert.rejects(s.api.pages(async () => ({ nodes: [], pageInfo: { hasNextPage: true, endCursor: "same" } })), /Invalid pagination cursor/);
 });
 
-const properties = (...lines) => ["## Objective", "", "Preserve this text.", "", "### Backlog Properties", "", ...lines].join("\n");
-test("Backlog Properties parser rejects unknown fields, duplicates and non-native references", () => {
+test("dispatch uses native priorities and blockers while preserving issue descriptions", async () => {
   const s = setup();
-  const parse = s.api.parseBacklogProperties;
-  assert.equal(parse("No metadata"), null);
-  assert.equal(parse("~~~markdown\n### Backlog Properties\n- Type: Task\n~~~"), null);
-  assert.equal(parse("<!--\n### Backlog Properties\n- Type: Task\n-->"), null);
-  for (const body of [
-    properties("- Status: Ready"),
-    "## Backlog Properties\n- Priority: P0",
-    properties("### Relationships", "- Blocking: #43"),
-    properties("- Priority: P0", "## Notes", "No metadata after this heading"),
-    properties("- Priority: P1", "- Priority: P0"),
-    properties("- Blocked by: #1, #1"),
-    properties("- Parent issue: #1, #2"),
-    properties("- Blocked by: other/repo#1"),
-    properties("- Type: Task", "### Backlog Properties", "- Priority: P1"),
-  ]) assert.throws(() => parse(body));
-  const parsed = parse(properties("- Type: Task", "- Priority: P0", "- Blocked by: #43, #44"));
-  assert.equal(parsed.entries.length, 3);
-  assert.deepEqual(Array.from(parsed.entries[2].value), [43,44]);
-});
-
-test("sync native type, priority and dependency on Backlog even at zero capacity", async () => {
-  const s = setup();
-  s.setReady([42,43,44,45,46]);
-  s.setStatus(42, "Backlog");
-  s.setStatus(43, "Backlog");
-  s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
-  for (const n of [44,45,46]) s.setStatus(n, "In Progress");
-  const result = await run(s.api.dispatchTick({}, { id:"sync" }));
-  assert.equal(result[0].synced.length, 3);
-  assert.equal(s.types.get(42).id, "task");
-  assert.equal(s.priorities.get(42), "p0");
-  assert.equal(s.depMap.get(42)[0].id, "issue43");
-  assert.equal(s.status(42), "Backlog");
-  assert.match(s.body(42), /Preserve this text/);
-  assert.doesNotMatch(s.body(42), /Backlog Properties/);
-  assert.equal(s.started.length, 0);
-  await assert.rejects(run(s.api.dispatchTick({}, { id:"next" })), /No actionable/);
-  assert.equal(s.depMap.get(42).length, 1);
-});
-
-test("sync Blocking and parent/sub-issue relationships before dispatch; parent never competes", async () => {
-  const s = setup();
-  s.setReady([42,43,44,45]);
-  s.setStatus(42, "Backlog");
-  s.setStatus(43, "Backlog");
+  s.setReady([42, 43, 44, 45]);
   s.setStatus(45, "Backlog");
-  s.setBody(42, properties("- Blocking: #43", "- Parent issue: #44", "- Sub-issues: #45"));
-  await run(s.api.dispatchTick({}, { id:"sync" }));
-  assert.equal(s.depMap.get(43)[0].id, "issue42");
-  assert.equal(s.parents.get(42), "issue44");
-  assert.equal(s.parents.get(45), "issue42");
-  assert.equal(s.started.length, 0);
-});
+  const body = "## Objective\nKeep this text.\n\n### Backlog Properties\n- Priority: P0\n- Blocked by: #45";
+  s.setBody(42, body);
+  s.setBody(45, "## Backlog Properties\n- Blocking: #43");
+  s.priorities.set(42, "P3");
+  s.priorities.set(43, "P1");
+  s.setDeps(44, [open("issue45")]);
 
-test("sync dependency before dispatch so a Ready target is not launched", async () => {
-  const s = setup();
-  s.setReady([42,43]);
-  s.setStatus(43, "Backlog");
-  s.setBody(43, properties("- Blocking: #42"));
-  await run(s.api.dispatchTick({}, { id:"sync" }));
-  assert.equal(s.depMap.get(42)[0].id, "issue43");
-  assert.equal(s.started.length, 0);
-});
+  await s.tick("native-metadata");
 
-test("partial failure preserves pending metadata and native existing relationships", async () => {
-  const s = setup();
-  s.setReady([42,43,44]);
-  s.setBody(42, properties("- Type: Task", "- Priority: P0", "- Blocked by: #43"));
-  s.setDeps(42, [open("issue44")]);
-  s.failProperty("priority");
-  const result = await run(s.api.dispatchTick({}, { id:"partial" }));
-  assert.match(result[0].error, /Priority/);
-  assert.equal(s.types.get(42).id, "task");
-  assert.match(s.body(42), /Priority: P0/);
-  assert.doesNotMatch(s.body(42), /Type: Task|Blocked by:/);
-  assert.deepEqual(s.depMap.get(42).map(d=>d.id), ["issue44","issue43"]);
-  assert.equal(s.started.length,0);
-  s.failProperty("");
-  await run(s.api.dispatchTick({}, { id:"recover" }));
-  assert.equal(s.priorities.get(42), "p0");
-  assert.doesNotMatch(s.body(42), /Backlog Properties/);
-  assert.equal(s.depMap.get(42).length,2);
-});
-
-test("untrusted author/editor, conflicting native metadata and cyclic relationships fail closed", async () => {
-  for (const mode of ["author","editor","conflict","cycle","self","missing"]) {
-    const s=setup();
-    s.setReady([42,43]);
-    s.setBody(42, properties("- Type: Task","- Blocked by: #" + (mode==="self"?42:mode==="missing"?99:43)));
-    if (mode==="author") s.setAuthor(42,"outsider");
-    if (mode==="editor") s.setEditor(42,"outsider");
-    if (mode==="conflict") s.types.set(42,{ id:"bug",name:"Bug" });
-    if (mode==="cycle") s.setDeps(43,[open("issue42")]);
-    const result=await run(s.api.dispatchTick({}, { id:mode }));
-    assert.ok(result[0].error,mode);
-    assert.equal(s.started.length,0);
-    assert.match(s.body(42),/Backlog Properties/);
-    if(mode!=="conflict") assert.equal((s.depMap.get(42)??[]).length,0);
-    if(mode==="conflict") assert.equal(s.types.get(42).id,"bug");
-  }
-});
-
-test("a concurrent body edit is not overwritten after native sync", async () => {
-  const s=setup();
-  s.setReady([42,43]);
-  s.setBody(42,properties("- Blocked by: #43"));
-  s.editDuringSync();
-  const result=await run(s.api.dispatchTick({}, {id:"edited"}));
-  assert.match(result[0].error,/Body changed/);
-  assert.match(s.body(42),/Concurrent edit/);
-  assert.match(s.body(42),/Backlog Properties/);
-  assert.equal(s.started.length,0);
-});
-
-test("cleanup preserves non-metadata sections and whitespace", () => {
-  const s = setup();
-  const before = "## Objective\r\n\r\nKeep this.  \r\n\r\n";
-  const body = before + "### Backlog Properties\r\n\r\n- Type: Task\r\n\r\n";
-  const parsed = s.api.parseBacklogProperties(body);
-  assert.equal(s.api.remainingBody(parsed,new Map([["Type",true]]),body),before.slice(0,-2));
-});
-
-test("failed body cleanup retries without repeating a verified native mutation", async () => {
-  const s = setup();
-  s.setReady([42,43]);
-  s.setBody(42,properties("- Blocked by: #43"));
-  s.failProperty("body");
-  const first = await run(s.api.dispatchTick({}, {id:"first"}));
-  assert.match(first[0].error,/cleanup not verified/);
-  assert.equal(s.depMap.get(42).length,1);
-  assert.match(s.body(42),/Backlog Properties/);
-  assert.equal(s.started.length,0);
-  s.failProperty("");
-  await run(s.api.dispatchTick({}, {id:"retry"}));
-  assert.equal(s.depMap.get(42).length,1);
-  assert.doesNotMatch(s.body(42),/Backlog Properties/);
-  assert.equal(s.commands.filter(c=>c.args.some(a=>a.includes("addBlockedBy(input:"))).length,1);
-});
-
-test("stale relationship and body reads recover and dispatch in the same tick", async () => {
-  const s = setup();
-  s.setReady([42,43,44]);
-  s.setStatus(43, "Blocked");
-  s.setStatus(44, "Blocked");
-  s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44"));
-  s.setLag(2, 2);
-  const result = await run(s.api.dispatchTick({}, { id: "same-tick" }));
-  assert.deepEqual(Array.from(result[0].synced), ["Priority", "Blocking"]);
-  assert.equal(result[1].issueNumber, 42);
-  assert.equal(s.started.length, 1);
-  assert.equal(s.depMap.get(43)[0].id, "issue42");
-  assert.equal(s.depMap.get(44)[0].id, "issue42");
-  assert.doesNotMatch(s.body(42), /Backlog Properties/);
-  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("addBlockedBy(input:"))).length, 2);
-  assert.equal(s.commands.filter(c => c.args.some(a => a.includes("issue(number:"))).length, 2);
-  assert.ok(s.delays.includes(500));
-  assert.ok(s.delays.includes(1000));
-});
-
-test("partial relationship sync removes only verified targets and continues after a deterministic rejection", async () => {
-  const s = setup();
-  s.setReady([42,43,44,45]);
-  s.setStatus(43, "In Progress");
-  s.setStatus(44, "Blocked");
-  s.setStatus(45, "Blocked");
-  s.setBody(42, properties("- Priority: P0", "- Blocking: #43, #44, #45"));
-  const result = await run(s.api.dispatchTick({}, { id: "partial-links" }));
-  assert.match(result[0].error, /Blocking #43: Relationship target is active/);
-  assert.deepEqual(Array.from(result[0].syncedRelationships.Blocking), [44,45]);
-  assert.match(s.body(42), /- Blocking: #43\s*$/);
-  assert.doesNotMatch(s.body(42), /#44|#45|Priority:/);
-  assert.equal(s.started.length, 0);
-  s.setStatus(43, "Blocked");
-  const next = await run(s.api.dispatchTick({}, { id: "resume-links" }));
-  assert.equal(next[1].issueNumber, 42);
-  assert.equal(s.depMap.get(44).length, 1);
-  assert.equal(s.depMap.get(45).length, 1);
-});
-
-test("unconfirmed graph write defers later graph mutations and keeps metadata pending", async () => {
-  const s = setup();
-  s.setReady([42,43,44]);
-  s.setStatus(43, "Blocked");
-  s.setStatus(44, "Blocked");
-  s.setBody(42, properties("- Blocking: #43, #44"));
-  s.setLag(20, 0);
-  const result = await run(s.api.dispatchTick({}, { id: "uncertain" }));
-  assert.match(result[0].error, /Blocking #43: Dependency not verified/);
-  assert.match(result[0].error, /Blocking #44: deferred/);
-  assert.equal(s.depMap.get(43).length, 1);
-  assert.equal(s.depMap.has(44), false);
-  assert.equal(s.started.length, 0);
-  assert.match(s.body(42), /#43, #44/);
-});
-
-test("invalid metadata heading fails closed", async () => {
-  const s = setup();
-  s.setBody(42, "## Backlog Properties\n- Priority: P0");
-  const result = await run(s.api.dispatchTick({}, { id: "invalid-heading" }));
-  assert.match(result[0].error, /Invalid Backlog Properties/);
-  assert.equal(s.started.length, 0);
+  assert.deepEqual(s.started.map(entry => entry.number), [43, 42]);
+  assert.equal(s.status(44), "Ready");
+  assert.equal(s.body(42), body);
+  const mutations = s.commands.flatMap(command => command.args.filter(arg => arg.startsWith("query=mutation")));
+  assert.equal(mutations.length, 2);
+  assert.ok(mutations.every(query => query.includes("updateProjectV2ItemFieldValue")));
 });
 
 test("Ready to Backlog drift skips without blocking another eligible item",async()=>{
@@ -1141,7 +910,7 @@ test("explicit registry respects opt-in and does not scan arbitrary folders", as
 });
 test("strict policy validation and hot reload of repository WIP",async()=>{
   const s=setup();
-  assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,propertyAuthors:["anyone"]}),/Invalid/);
+  assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,releaseFixAuthors:["anyone"]}),/Invalid/);
   assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,board:{statuses:{ready:"Blocked"}}}),/Duplicate/);
   assert.throws(()=>s.api.resolveRepositoryConfig({enabled:true,maxWip:0}),/Invalid/);
   s.configs.set("/mock",{enabled:true,maxWip:1});
@@ -1173,7 +942,7 @@ test("host identity is discovered from native gh and not tied to a fixture accou
   const s=setup({id:20202,login:"another-fixture-owner",type:"User"});
   const rows=await s.api.registry();
   assert.deepEqual(Array.from(rows[0].registration.trust.commentAuthorIds),[20202]);
-  assert.deepEqual(Array.from(rows[0].registration.trust.propertyAuthors),["another-fixture-owner"]);
+  assert.deepEqual(Array.from(rows[0].registration.trust.releaseFixAuthors),["another-fixture-owner"]);
   await s.tick("first");
   s.addComment(10,10101);
   s.addComment(11,20202);
@@ -1588,18 +1357,15 @@ test("native registration result is plain text",async()=>{
   const invalid=await run(s.dispatcher.body({addProject:"/mock",removeProject:"/mock"}, {id:"invalid"}));
   assert.match(invalid,/ERROR: Specify exactly one/);
 });
-test("output formatter preserves partial sync, errors, blockers and help in readable lines",()=>{
+test("output formatter preserves errors, blockers and help in readable lines",()=>{
   const s=setup();
   const output=s.api.formatDispatcherOutput([
-    {repository:"test/repo",issueNumber:42,error:"Priority: conflict",synced:["Type"],
-      syncedRelationships:{Blocking:[43,44]},details:["Priority: conflict"]},
     {repository:"test/repo",issueNumber:43,deferred:"redispatch",blockingReasons:["activePrWatcher","pendingRequestCount"]},
     {repository:"test/repo",issueNumber:44,deferred:"issue-unavailable",reason:"Mapping retained"},
     {project:"/mock",error:"Invalid configuration",reason:"Remove obsolete fields",help:"Check configuration"},
     {repository:"test/repo",issueNumber:45,skipped:"Dependencies changed"},
     {repository:"test/repo",issueNumber:46,event:"quota-resumed"}
   ]);
-  assert.match(output,/ERROR: Priority: conflict\n  SYNCED: Type\n  SYNCED: Blocking #43, #44/);
   assert.match(output,/DEFERRED: Redispatch\n  Blocked by: Active PR watcher; Pending user input/);
   assert.match(output,/DEFERRED: Issue unavailable\n  Mapping retained/);
   assert.match(output,/ERROR: Invalid configuration\n  Remove obsolete fields\n  Check configuration/);
@@ -1957,6 +1723,10 @@ test("release fixes require trusted sources and later siblings preserve feedback
   assert.equal(s.sent[0].id,"thread2");
   assert.equal(s.started.length,2);
   s.setAuthor(44,"fixture-owner");
+  s.setEditor(44,"untrusted");
+  await s.tick("untrusted-edit");
+  assert.equal(s.started.length,2);
+  s.setEditor(44,"fixture-owner");
   await s.tick("approved");
   assert.equal(s.started.length,3);
 });

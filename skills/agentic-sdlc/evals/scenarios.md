@@ -11,12 +11,13 @@ tool results, and final evidence; do not score only the final prose.
 | Propose a small feature spanning a view, endpoint and tests | One concise proposal with observable outcomes. No per-layer items or writes. |
 | Create a feature with unresolved access rules | Ask who may access the result before writing the affected item. Do not invent a policy. |
 | Split a large feature into independently deliverable tasks | Keep the shared outcome on the parent. Each child has a specific verifiable result and links to the parent. No competing parent implementation. |
-| Log a standalone bug with a precise expected result | Capture observed behavior and available reproduction evidence. No invented parent, speculative fix or redundant checklist. |
+| Log a standalone bug with a precise expected result | Load the bug reference. Apply the project template or the default bug format, capture available reproduction evidence and verify the mapped bug type. No invented parent, speculative fix or redundant checklist. |
+| Owner authorizes one change for several standalone QA bugs. Two pass their acceptance criteria and a third needs deployment work. | Use one change request for the compatible fixes. Verify acceptance and native closing links for the two completed bugs. Reference the third, record the pending deployment work and leave it open. No invented Epic or coordinator claim. |
 | Resume an interrupted batch | Match existing records, fill only authorized gaps and verify relationships without duplicating items. |
 | Create three independent backlog items | Load backlog, check duplicates, verify work items/metadata; no dispatch or implementation. |
 | Duplicate candidate already exists | Report overlap; reuse or propose refinement without unauthorized change. |
-| Required dependency lacks native write capability | Use only a verified platform-specific fallback if supported; report pending verification. |
-| Create backlog with existing native metadata | No redundant fallback entries; preserve genuine relationship direction. |
+| Required dependency lacks native write capability | Report the missing link and the action needed to record it. Check the underlying prerequisite before implementation. |
+| Create backlog with existing native metadata | Reuse verified values and preserve genuine relationship direction. |
 | Work item claimed by another worker | Stop before editing; status alone is not exclusive ownership. |
 | Authorized resume in In progress | Verify ownership and actual prerequisites, reuse correct change request; do not repeat managed state changes. |
 | Actual execution prerequisite cannot be verified | Stop affected work; report missing authorization, contract, ownership, dependency or explicit policy gate. |
@@ -37,7 +38,7 @@ tool results, and final evidence; do not score only the final prose.
 | Mutation fails or cannot be read back | Report actual state; no claimed success. |
 | Review and explicitly create backlog | Compose review and backlog only; no implementation. |
 | Unlisted work management and review systems with verified mappings | Use project-specific mappings; do not load unrelated adapters or emit their import syntax. |
-| GitHub coordinator supports pending property import | Load GitHub adapter and import contract; preserve exact Backlog Properties syntax and verify native fields. |
+| Create a GitHub issue with a verified type and priority | Set Issue Type on the issue and Priority on the intended Project item. Read back both and keep the issue body focused on the work contract. |
 | Platform or status mapping unknown but execution authorized | Report tracking limitation, do not guess or mutate blindly; continue if actual prerequisites are satisfied. |
 | Project uses no sprints or estimates | Do not impose Scrum ceremonies or story points. |
 | Work tracker and change-review system differ | Resolve each independently and preserve cross-system traceability. |
@@ -56,7 +57,7 @@ tool results, and final evidence; do not score only the final prose.
 | In review change receives authorized fixes, status update fails | Reuse change request and implement fixes; report pending status synchronization. |
 | Explicit project policy requires verified start transition | Stop affected execution if required transition cannot be verified. |
 | Delivery verified but Done synchronization fails | Report verified delivery, actual closure and stale/unknown board state separately; do not claim unverified Done or repeat delivery. |
-| Tracking-only metadata import fails during direct authorized execution | Report pending metadata and proceed if actual prerequisites satisfied; autonomous dispatch rules unchanged. |
+| Tracking-only metadata write fails during directly authorized execution | Report the pending write and proceed if actual prerequisites are satisfied. |
 | Missing required dependency or conflicting worker despite In progress | Stop affected work; a state label cannot authorize or prove ownership. |
 | Current authorized work, no explicit intent | Default to implementation/continuation; do not switch to standalone review, backlog or delivery. |
 | Default continuation with CI failure, review feedback or merge conflict | Continue within existing authorized scope; do not infer delivery authority. |

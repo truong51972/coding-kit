@@ -7,12 +7,13 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = (
-    "references/manage-backlog.md", "references/implement-work-item.md",
+    "references/manage-backlog.md", "references/manage-bugs.md",
+    "references/implement-work-item.md",
     "references/review-work.md", "references/deliver-change.md",
     "references/coordinator.md", "references/release-task.md",
     "adapters/github.md",
     "adapters/gitlab.md", "adapters/azure-devops.md",
-    "adapters/github-backlog-import.md", "evals/scenarios.md",
+    "evals/scenarios.md",
 )
 
 # Detect concrete platform representations, not platform names or generic PR/MR terms.
@@ -20,7 +21,7 @@ PLATFORM_SYNTAX = re.compile(
     r"\b(?:gh|glab)[ \t]+(?:api|pr|mr|issue|project|repo|release|workflow|auth)\b"
     r"|\baz[ \t]+(?:boards|repos|devops)\b"
     r"|\b(?:clos(?:e|es)|fix(?:es)?|resolv(?:e|es))\s+(?:[\w.-]+/[\w.-]+)?#\d+\b"
-    r"|\b(?:Backlog Properties|Projects v2)\b",
+    r"|\bProjects v2\b",
     re.IGNORECASE,
 )
 
@@ -58,7 +59,7 @@ INLINE_LINK = re.compile(
 INBOUND_DOCS = {
     "README.md": ("SKILL.md",),
     "t3-workflow/work-item-dispatcher/README.md": (
-        "SKILL.md", "adapters/github-backlog-import.md",
+        "SKILL.md", "adapters/github.md",
     ),
 }
 
