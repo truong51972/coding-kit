@@ -7,7 +7,8 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 REQUIRED_FILES = (
-    "references/manage-backlog.md", "references/implement-work-item.md",
+    "references/manage-backlog.md", "references/manage-bugs.md",
+    "references/implement-work-item.md",
     "references/review-work.md", "references/deliver-change.md",
     "references/coordinator.md", "references/release-task.md",
     "adapters/github.md",

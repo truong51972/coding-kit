@@ -6,7 +6,7 @@ Discover repository, Projects v2 board, field IDs/options and automation.
 | --- | --- |
 | Work item | Issue |
 | Planning view | Projects v2 item |
-| Type / priority | Enabled Issue Type / Project Priority |
+| Type / priority | Enabled Issue Type (`Bug` for bug reports) / Project Priority |
 | Story points | Verified numeric Project Estimate field when enabled. Read back each value. The pending properties importer does not accept estimates. |
 | Compatible changes | When supported, assign the same nonempty `Delivery group` Project text value only to children of one parent that may ship, validate and roll back together. Every dependency inside that group must be satisfiable in one PR. Leave unrelated tasks blank. |
 | Release task | When supported, store the owner-selected stable target (e.g. `v1.0.1`) in the `Release version` Project text field. Keep the same issue for all candidates and exclude it from PR closing targets. |

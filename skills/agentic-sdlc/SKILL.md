@@ -24,6 +24,7 @@ Resolve the requested outcome, owning sources, applicable permissions and real p
 | Intent | Reference |
 | --- | --- |
 | Backlog proposals, creation, decomposition, refinement, priority, dependencies, readiness | [Manage backlog](references/manage-backlog.md) |
+| Report a bug or fix several bugs together | [Manage bugs](references/manage-bugs.md) |
 | Implement / continue (default) | [Implement work item](references/implement-work-item.md) |
 | Review, triage, plan | [Review work](references/review-work.md) |
 | Coordinate a version through release candidates and stable publication | [Release task](references/release-task.md) |

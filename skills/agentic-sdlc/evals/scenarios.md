@@ -11,7 +11,8 @@ tool results, and final evidence; do not score only the final prose.
 | Propose a small feature spanning a view, endpoint and tests | One concise proposal with observable outcomes. No per-layer items or writes. |
 | Create a feature with unresolved access rules | Ask who may access the result before writing the affected item. Do not invent a policy. |
 | Split a large feature into independently deliverable tasks | Keep the shared outcome on the parent. Each child has a specific verifiable result and links to the parent. No competing parent implementation. |
-| Log a standalone bug with a precise expected result | Capture observed behavior and available reproduction evidence. No invented parent, speculative fix or redundant checklist. |
+| Log a standalone bug with a precise expected result | Load the bug reference. Apply the project template or the default bug format, capture available reproduction evidence and verify the mapped bug type. No invented parent, speculative fix or redundant checklist. |
+| Owner authorizes one change for several standalone QA bugs. Two pass their acceptance criteria and a third needs deployment work. | Use one change request for the compatible fixes. Verify acceptance and native closing links for the two completed bugs. Reference the third, record the pending deployment work and leave it open. No invented Epic or coordinator claim. |
 | Resume an interrupted batch | Match existing records, fill only authorized gaps and verify relationships without duplicating items. |
 | Create three independent backlog items | Load backlog, check duplicates, verify work items/metadata; no dispatch or implementation. |
 | Duplicate candidate already exists | Report overlap; reuse or propose refinement without unauthorized change. |

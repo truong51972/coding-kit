@@ -11,12 +11,14 @@ the affected item. Continue independent work.
 
 - **Feature** — Start here for a new capability. A short user story can express who needs what and why. A small feature can go straight to one change request.
 - **Task** — Track a distinct, independently verifiable deliverable. Link its parent when applicable and state only the outcome and constraints specific to this task.
-- **Bug** — Log independently when appropriate. Describe actual and expected behavior. Include reproduction steps or evidence when available.
+- **Bug** — Track a verifiable defect. Follow [Manage bugs](manage-bugs.md) for reporting and fixing bugs together.
 - **Epic or coordinating parent** — Group multiple deliverables around a shared outcome. State how to judge overall success. Track children through hierarchy and keep the parent out of implementation dispatch.
 
 Split only when parts need independent delivery or acceptance. Keep technical
 steps such as adding an endpoint, wiring a view and testing it in the agent's
-execution plan. Independently tracked outcomes may share a change request under the [grouping rules](coordinator.md#grouping-work).
+execution plan. Independently tracked outcomes may share a change request through
+[directly authorized bug batching](manage-bugs.md#fix-bugs-together) or
+[coordinator grouping](coordinator.md#grouping-work).
 Keep release and post-merge verification separate. Record only real prerequisites
 as dependencies. Prioritize by impact and urgency using the project's enabled options.
 
