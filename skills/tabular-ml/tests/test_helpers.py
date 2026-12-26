@@ -87,6 +87,32 @@ class Helpers(unittest.TestCase):
         self.write("scores", "y,p\n" + "1,0.3\n" * 3 + "0,0.3\n" * 7)
         self.assertEqual(json.loads(self.threshold().stdout)["best"]["flags"], 0)
 
+    def test_weighted_cost_and_f1(self):
+        self.write("scores", "y,p,weight\n0,.9,10\n1,.8,1\n1,.7,1\n")
+        result = json.loads(self.threshold("--fixed", ".7").stdout)
+        self.assertIsNone(result["best"]["threshold"])
+        self.assertEqual(result["fixed"][0]["total_cost"], 36)
+        self.assertEqual(result["fixed"][0]["mean_cost"], 3)
+        self.assertAlmostEqual(result["fixed"][0]["weighted_f1"], 2 / 7)
+        self.assertEqual(result["fixed"][0]["f1"], 0.8)
+
+    def test_weighted_f1_sweep_and_capacity(self):
+        self.write("scores", "y,p,w\n1,.9,0.5\n0,.8,9\n1,.7,1\n0,.9,0\n")
+        args = ("threshold_search", "scores", "--objective", "f1", "--weight", "w")
+        best = json.loads(self.cli(*args).stdout)["best"]
+        self.assertEqual((best["threshold"], best["weighted_f1"]), (0.9, 0.5))
+        self.assertEqual(
+            json.loads(self.cli(*args, "--capacity", "1").stdout)["best"]["flags"], 0
+        )
+
+    def test_invalid_weights(self):
+        for w in ("-1", "nan", "inf", "0", ""):
+            self.write("scores", f"y,p,sample_weight\n1,.9,{w}\n")
+            self.threshold(fails=True)
+        self.write("scores", "y,p,weight,sample_weight\n1,.9,1,2\n")
+        self.threshold(fails=True)
+        self.threshold("--weight", "missing", fails=True)
+
     def test_invalid_oof(self):
         for row in ("", "2,0.1", "0,nan", "1,-1", "0,1,1"):
             self.write("scores", "y,p\n" + row)

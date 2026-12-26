@@ -14,6 +14,11 @@ evaluation:
   split_and_gap: null
   inner_folds: null
   outer_folds: null
+  target_data:
+    available_at: null
+    permitted_input_uses: []
+    permitted_label_uses: []
+    fit_rows_by_step: {}
   holdout_access_history: []
 experiment:
   experiment_id: null

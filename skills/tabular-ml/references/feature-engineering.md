@@ -23,3 +23,9 @@ For correlated distance, fee and promised duration, compare regularized raw valu
 ## Discovery
 
 A tree can suggest cut points, interactions and segments for a constrained linear model if the task permits exploratory models. Discover them inside training partitions, translate them to explicit terms, and validate the final allowed estimator. Check interactions against their main effects. Inspect coefficient instability and grouped ablations before attributing importance to one correlated feature.
+
+Worked example — [Separate physical features from weighting effects](../case-studies/shift-ablation.md).
+
+[Verify a transformation and test its incremental value](../case-studies/feature-contribution.md) before promoting a feature.
+
+Should the model learn vectors for category IDs? See [Rossmann embeddings for known and unseen stores](../case-studies/rossmann-embeddings.md).

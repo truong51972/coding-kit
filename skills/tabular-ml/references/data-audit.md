@@ -10,3 +10,5 @@ For each join:
 4. Measure unmatched left keys, orphan children and coverage by period and population. Preserve a match indicator before filling defaults. Trace a matched, unmatched and multi-event example.
 
 Reconcile line totals with invoices using documented discounts, shipping, taxes and rounding. Investigate negative quantities as possible returns. Separate missing source, no event, unknown outcome and true zero. Compare train and scoring schemas, category novelty and timestamp precision. Report affected counts and the policy applied to each anomaly.
+
+Which history should count most? See [Home Credit event-level versus loan-level aggregation](../case-studies/home-credit.md).
