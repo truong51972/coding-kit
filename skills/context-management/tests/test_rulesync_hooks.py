@@ -68,27 +68,34 @@ def test_profile_is_hooks_only_and_preserves_unowned():
     assert config["delete"] is False
 
 
-@pytest.mark.skipif(not shutil.which("rulesync"), reason="standalone Rulesync not installed")
-@pytest.mark.parametrize("target,relative", [
-    ("codexcli", ".codex/hooks.json"),
-    ("claudecode", ".claude/settings.json"),
-])
-def test_real_generation_preserves_unowned_and_is_idempotent(tmp_path, target, relative):
-    path = tmp_path / relative
-    path.parent.mkdir()
-    external = {"type": "command", "command": "echo unrelated", "timeout": 3}
-    path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [external]}]}}))
+@pytest.fixture
+def generate(tmp_path, target):
+    # RuleSync resolves both inputs within the project it generates into.
+    profile = shutil.copytree(PROFILE, tmp_path / "profile")
     command = [
-        "rulesync", "generate", "--config", str(PROFILE / "rulesync.jsonc"),
-        "--input-roots", str(PROFILE), "--targets", target, "--features", "hooks",
+        "rulesync", "generate", "--config", str(profile / "rulesync.jsonc"),
+        "--input-roots", str(profile), "--targets", target, "--features", "hooks",
     ]
 
-    def generate(*extra):
+    def run(*extra):
         result = subprocess.run(
             [*command, *extra], cwd=tmp_path, text=True, capture_output=True, timeout=60,
         )
         assert result.returncode == 0, result.stdout + result.stderr
 
+    return run
+
+
+@pytest.mark.skipif(not shutil.which("rulesync"), reason="standalone Rulesync not installed")
+@pytest.mark.parametrize("target,relative", [
+    ("codexcli", ".codex/hooks.json"),
+    ("claudecode", ".claude/settings.json"),
+])
+def test_real_generation_preserves_unowned_and_is_idempotent(tmp_path, target, relative, generate):
+    path = tmp_path / relative
+    path.parent.mkdir()
+    external = {"type": "command", "command": "echo unrelated", "timeout": 3}
+    path.write_text(json.dumps({"hooks": {"Stop": [{"hooks": [external]}]}}))
     generate("--dry-run")
     assert flatten(read(path)) == {"Stop": [external]}
     generate()
@@ -125,16 +132,7 @@ def test_new_target_contract(target, relative, events):
     ("opencode", ".opencode/plugins/rulesync-hooks.js"),
     ("antigravity-cli", ".agents/hooks.json"),
 ])
-def test_new_target_generation(tmp_path, target, relative):
-    command = [
-        "rulesync", "generate", "--config", str(PROFILE / "rulesync.jsonc"),
-        "--input-roots", str(PROFILE), "--targets", target, "--features", "hooks",
-    ]
-    def generate(*extra):
-        result = subprocess.run(
-            [*command, *extra], cwd=tmp_path, text=True, capture_output=True, timeout=60,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+def test_new_target_generation(tmp_path, target, relative, generate):
     path = tmp_path / relative
     generate("--dry-run")
     assert not path.exists()
