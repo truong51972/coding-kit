@@ -2,11 +2,11 @@
 
 ## Definition of Done
 
-For tracked code implementation, Done means the intended change is merged with all applicable pre-merge acceptance criteria, checks and approvals satisfied. Release, deployment, runtime verification and coordinating items complete only when their own contract and gates pass; do not infer their completion from merge. Review-ready is not Done.
+Delivery is Done only after applicable implementation, review, CI, merge, deployment and acceptance gates pass with no blocking findings. Native tracker closure at merge records implementation status only. Keep delivery pending until verification finishes. Release and coordinating items retain their own contracts.
 
 ## Linkage verification
 
-Compare the complete set of native closing targets with the approved implementation set. Missing, extra or unreadable targets prevent delivery. Exclude coordinating parents and release tasks. For each member, check for competing active requests and unintended closing targets, and verify target and completion configuration. Recheck after changes affecting linkage, target or completion settings. The adapter supplies platform evidence; description text or ordinary references alone are insufficient.
+For tracked changes, compare the complete set of native closing targets with the approved implementation set. Missing, extra or unreadable targets prevent delivery. Exclude coordinating parents and release tasks. For each member, check for competing active requests and unintended closing targets, and verify target and completion configuration. Recheck after changes affecting linkage, target or completion settings. The adapter supplies platform evidence; description text or ordinary references alone are insufficient.
 
 - Verified: proceed with the applicable gate.
 - Pending synchronization: perform bounded readback retries or cross-check authoritative native evidence; do not blindly repeat writes.
@@ -19,4 +19,12 @@ Compare the complete set of native closing targets with the approved implementat
 2. Before authorized merge, verify linkage, completion configuration, target and required pre-merge gates on the intended revision. If capability or policy conflicts with merge completion, resolve with the owner; never silently weaken the contract.
 3. Let native merge completion close the implementation item. Closing or abandoning an unmerged request must not complete it. Prefer native board automation; do not repeat managed transitions. If automation fails, report actual state and reconcile manually only when authorized.
 4. Verify actual closure and tracking for each member separately. Reconcile partial closure without repeating the merge. Report pending synchronization without claiming Done or repeating successful delivery.
-5. Preserve item/change/commit/release traceability; update checklist only from evidence. Investigate regressions or deployment failures after merge; reuse or create separate feedback items through [backlog](manage-backlog.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation](implement-work-item.md) for authorized fixes/blockers.
+5. Preserve item/change/commit/release traceability; update checklist only from evidence. Investigate regressions or deployment failures after merge; reuse or create separate feedback items through [bug reporting](../../agentic-sdlc-bug-create/SKILL.md) when authorized, otherwise propose them. Do not reopen a successfully merged implementation item merely to track later release acceptance. Use [implementation](implement-work-item.md) for authorized fixes/blockers.
+
+## Verify acceptance
+
+For runtime changes, follow the authorized deployment path. Use native completion events when available. Verify the target environment, deployed revision containing the merged change, and readiness. Record the actual build under test. If deployment is pending, failed or unidentifiable, report that state and withhold acceptance. Resume from verified evidence when available.
+
+Automatically run [product test](../../agentic-sdlc-product-test/SKILL.md) in Targeted mode with the original goals, environment, build, role and data permissions. For fixes use Retest with the reported conditions. Withhold implementation hints. Confirm the runtime revision again after testing. Recheck affected outcomes if the build changed. For changes without runtime impact use applicable artifact or contract checks and explain why deployment testing does not apply.
+
+Report each criterion separately. Blocked or partial coverage stays pending. On a confirmed defect, preserve evidence and return to implementation within authority. After merge use a linked follow-up change, repeat review, CI and delivery, then retest. Propose any unauthorized follow-up or unrelated findings separately.

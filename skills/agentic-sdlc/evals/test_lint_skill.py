@@ -3,7 +3,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lint_skill import REQUIRED_FILES, ROOT, lint, lint_frontmatter, lint_inbound
+from lint_skill import REQUIRED_FILES, ROOT, SPECIALISTS, lint, lint_frontmatter, lint_inbound
 
 
 class FrontmatterTests(unittest.TestCase):
@@ -46,6 +46,9 @@ class StructureTests(unittest.TestCase):
         self.root = self.repo / "skills" / "agentic-sdlc"
         self.root.mkdir(parents=True)
         self.write("SKILL.md", "---\nname: agentic-sdlc\ndescription: Valid\n---\n")
+        for suffix in SPECIALISTS:
+            name = f"agentic-sdlc-{suffix}"
+            self.write(f"../{name}/SKILL.md", f"---\nname: {name}\ndescription: Valid\n---\n")
         for relative in REQUIRED_FILES:
             self.write(relative, "# Valid heading\n")
 
@@ -54,17 +57,30 @@ class StructureTests(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
 
+    def test_family_edges(self):
+        entry = self.root.parent / "agentic-sdlc-code-review" / "SKILL.md"
+        body = entry.read_text()
+        entry.write_text(body + "[Policy](../agentic-sdlc/references/shared.md)\n")
+        self.assertEqual(lint(self.root), [])
+        self.write("../other/private.md", "Outside family")
+        entry.write_text(body + "[Escape](../other/private.md)\ngh pr ready\n")
+        errors = lint(self.root)
+        self.assertTrue(any("unresolved local link" in error for error in errors))
+        self.assertTrue(any("platform syntax" in error for error in errors))
+        entry.unlink()
+        self.assertTrue(any("agentic-sdlc-code-review/SKILL.md" in error for error in lint(self.root)))
+
     def test_valid_fixture(self):
-        self.write("references/review-work.md", "[Valid](deliver-change.md#valid-heading)\n")
+        self.write("references/shared.md", "[Valid](deliver-change.md#valid-heading)\n")
         self.assertEqual(lint(self.root), [])
 
 
     def test_missing_required_file(self):
-        (self.root / "references/review-work.md").unlink()
-        self.assertIn("Missing references/review-work.md", lint(self.root))
+        (self.root / "references/shared.md").unlink()
+        self.assertIn("Missing references/shared.md", lint(self.root))
 
     def test_broken_link_and_anchor(self):
-        self.write("references/review-work.md", "[Missing](missing.md)\n[Bad anchor](deliver-change.md#absent)\n")
+        self.write("references/shared.md", "[Missing](missing.md)\n[Bad anchor](deliver-change.md#absent)\n")
         errors = lint(self.root)
         self.assertTrue(any("unresolved local link missing.md" in error for error in errors))
         self.assertTrue(any("unresolved heading deliver-change.md#absent" in error for error in errors))
@@ -73,25 +89,25 @@ class StructureTests(unittest.TestCase):
         for syntax in ("gh pr ready", "glab mr list", "az boards work-item show",
                        "Closes #123", "Fixes owner/repo#456", "Projects v2"):
             with self.subTest(syntax=syntax):
-                self.write("references/review-work.md", f"# Example\n\n{syntax}\n")
+                self.write("references/shared.md", f"# Example\n\n{syntax}\n")
                 self.assertTrue(any("platform syntax" in error for error in lint(self.root)))
 
     def test_platform_syntax_allowed_in_adapter(self):
         self.write("adapters/github.md", "gh pr ready\nCloses #123\nProjects v2\n")
-        self.write("references/review-work.md", "Review GitHub, GitLab and Azure DevOps PRs/MRs.\n")
+        self.write("references/shared.md", "Review GitHub, GitLab and Azure DevOps PRs/MRs.\n")
         self.assertEqual(lint(self.root), [])
 
     def test_titled_inline_links(self):
-        self.write("references/review-work.md", '[Valid](deliver-change.md#valid-heading "Title")\n')
+        self.write("references/shared.md", '[Valid](deliver-change.md#valid-heading "Title")\n')
         self.assertEqual(lint(self.root), [])
-        self.write("references/review-work.md", "[Missing](missing.md 'Title')\n")
+        self.write("references/shared.md", "[Missing](missing.md 'Title')\n")
         self.assertTrue(any("unresolved local link missing.md" in error for error in lint(self.root)))
 
     def test_fenced_headings_are_not_anchors(self):
         self.write("references/deliver-change.md", "# Real\n\n```markdown\n# False\n```\n~~~~\n# Also false\n~~~\n# Still false\n~~~~\n# After\n")
-        self.write("references/review-work.md", "[Real](deliver-change.md#real)\n[After](deliver-change.md#after)\n")
+        self.write("references/shared.md", "[Real](deliver-change.md#real)\n[After](deliver-change.md#after)\n")
         self.assertEqual(lint(self.root), [])
-        self.write("references/review-work.md", "[False](deliver-change.md#false)\n[Still false](deliver-change.md#still-false)\n")
+        self.write("references/shared.md", "[False](deliver-change.md#false)\n[Still false](deliver-change.md#still-false)\n")
         errors = lint(self.root)
         self.assertEqual(sum("unresolved heading" in error for error in errors), 2)
 
