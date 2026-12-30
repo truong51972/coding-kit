@@ -12,7 +12,6 @@ The goal is not to make agents more autonomous at any cost. It is to make AI-ass
 
 | Skill | Problem it addresses | Approach |
 | --- | --- | --- |
-| [`agentic-qa`](skills/agentic-qa/SKILL.md) | Passing checks can miss obstacles users face. | Explore real user journeys, inspect the interface, and report bugs and enhancements. Optional BDD results provide functional context. |
 | [`agentic-sdlc`](skills/agentic-sdlc/SKILL.md) | Implementation, review, and delivery can drift apart. | Connect tracked work to a change request, distinguish execution from authorization, and verify delivery through project-defined gates. |
 | [`context-management`](skills/context-management/SKILL.md) | Project knowledge decays across sessions, or unverified assumptions become accepted facts. | Load context on demand, reflect on meaningful changes, and keep verified lessons separate from unresolved assumptions. |
 | [`github-agent-identity`](skills/github-agent-identity/SKILL.md) | Agent repository writes can be misattributed or fall back to human credentials. | Use explicitly declared, opt-in GitHub App identity profiles with repository-scoped authentication through GHA. |
@@ -20,7 +19,7 @@ The goal is not to make agents more autonomous at any cost. It is to make AI-ass
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Prompts mix stable instructions, runtime inputs, schemas, and enforcement. | Separate responsibilities and select task-specific patterns for extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 | [`tabular-ml`](skills/tabular-ml/SKILL.md) | Data leakage and repeated tuning can inflate validation scores and hide costly decisions. | Audit feature availability, compare models on shared splits, evaluate decision thresholds, and verify prediction exports. |
 
-Each skill is self-contained under [`skills/`](skills/) and can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
+Install the [seven Agentic SDLC skills together](skills/agentic-sdlc/README.md). Other skills can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
 
 **Design boundaries:** Skills guide engineering decisions; they do not grant permissions, replace repository policy, or guarantee correct agent behavior. Use deterministic enforcement where possible and retain explicit authorization for side effects. Optional hooks provide bounded guidance rather than automatically persisting knowledge or claiming delivery success.
 
@@ -120,8 +119,13 @@ coding-kit/
 ├── LICENSE
 ├── .github/workflows/          # Targeted regression checks
 └── skills/
-    ├── agentic-qa/
     ├── agentic-sdlc/
+    ├── agentic-sdlc-backlog-create/
+    ├── agentic-sdlc-backlog-burn/
+    ├── agentic-sdlc-bug-create/
+    ├── agentic-sdlc-bug-fix/
+    ├── agentic-sdlc-code-review/
+    ├── agentic-sdlc-product-test/
     ├── context-management/
     ├── github-agent-identity/
     ├── mechanical-enforcement/

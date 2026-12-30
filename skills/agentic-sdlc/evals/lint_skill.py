@@ -6,11 +6,15 @@ import sys
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
+SPECIALISTS = (
+    "backlog-create", "backlog-burn", "bug-create", "bug-fix",
+    "code-review", "product-test",
+)
 REQUIRED_FILES = (
-    "references/manage-backlog.md", "references/manage-bugs.md",
+    "references/shared.md", "references/record-item.md",
     "references/implement-work-item.md",
-    "references/review-work.md", "references/deliver-change.md",
-    "references/coordinator.md", "references/release-task.md",
+    "references/deliver-change.md",
+    "references/release-task.md",
     "adapters/github.md",
     "adapters/gitlab.md", "adapters/azure-devops.md",
     "evals/scenarios.md",
@@ -120,11 +124,19 @@ def lint_inbound(repo: Path, root: Path) -> list[str]:
 
 
 def lint(root: Path) -> list[str]:
+    family = [root, *(root.with_name(f"{root.name}-{name}") for name in SPECIALISTS)]
+    errors = []
+    for skill in family:
+        errors.extend(lint_skill(skill, family))
+    return errors
+
+
+def lint_skill(root: Path, family: list[Path]) -> list[str]:
     entry = root / "SKILL.md"
     if not entry.is_file():
-        return ["Missing SKILL.md"]
+        return [f"Missing {root.name}/SKILL.md"]
     errors = lint_frontmatter(entry.read_text(encoding="utf-8"), root.name)
-    for relative in REQUIRED_FILES:
+    for relative in REQUIRED_FILES if root == family[0] else ():
         if not (root / relative).is_file():
             errors.append(f"Missing {relative}")
     for doc in [entry, *sorted((root / "references").rglob("*.md"))]:
@@ -137,7 +149,8 @@ def lint(root: Path) -> list[str]:
                 )
     for doc in sorted(root.rglob("*.md")):
         for target, dest, fragment in local_links(doc):
-            errors.extend(check_link(doc, target, dest, fragment, root))
+            owner = next((path for path in family if dest.is_relative_to(path.resolve())), root)
+            errors.extend(check_link(doc, target, dest, fragment, owner))
     return errors
 
 
