@@ -1,4 +1,7 @@
-# T3 work-item dispatcher
+# T3 work-item dispatcher (Deprecated)
+
+> [!WARNING]
+> **Deprecated:** `t3-workflow/work-item-dispatcher` is outdated, unmaintained, and no longer used. Orchestrate work directly through the [Agentic SDLC](../../skills/agentic-sdlc/SKILL.md) skill family in your agent harness instead of deploying or registering this workflow. This directory is retained only for historical reference and `t3-workflow.schema.json` URL compatibility.
 
 Dispatch GitHub Project work to native T3 conversations, route human feedback, and recover from explicit quota exhaustion. GitHub owns work status; T3 owns execution. The dispatcher never merges or deploys. Only explicitly delegated Epic completion can close a parent issue.
 

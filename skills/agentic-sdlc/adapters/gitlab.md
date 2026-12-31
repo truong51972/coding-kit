@@ -7,6 +7,7 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 | Work item | Issue, Task, Epic or enabled type |
 | Planning view | Group/project work-item or issue board |
 | Priority | Configured field, label or ranking |
+| Release task | Coordinating issue or work item tracking the owner-selected target version (via configured field, milestone or scoped release label). Reuse across candidates and exclude from MR closing patterns. |
 | Lifecycle | Work-item status or mapped board labels |
 | Prerequisite / inverse | Is blocked by / Blocks |
 | Hierarchy | Parent / Child |

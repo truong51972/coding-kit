@@ -6,6 +6,8 @@ Install all seven sibling directories together. Replace existing invocations of 
 npx skills add truong51972/coding-kit --skill agentic-sdlc agentic-sdlc-backlog-create agentic-sdlc-backlog-burn agentic-sdlc-bug-create agentic-sdlc-bug-fix agentic-sdlc-code-review agentic-sdlc-product-test
 ```
 
+For browser-based product testing, also install the `playwright` skill (for example `npx skills add openai/skills --skill playwright`). For GitHub App bot routing, also install `github-agent-identity` from `truong51972/coding-kit`.
+
 Use [Agentic SDLC](SKILL.md) for one change or invoke a specialist directly.
 The main agent coordinates the current session using available native delegation.
 No dispatcher is required. If interrupted, resume with the issue or change link

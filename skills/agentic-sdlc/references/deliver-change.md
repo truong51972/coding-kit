@@ -6,12 +6,18 @@ Delivery is Done only after applicable implementation, review, CI, merge, deploy
 
 ## Linkage verification
 
-For tracked changes, compare the complete set of native closing targets with the approved implementation set. Missing, extra or unreadable targets prevent delivery. Exclude coordinating parents and release tasks. For each member, check for competing active requests and unintended closing targets, and verify target and completion configuration. Recheck after changes affecting linkage, target or completion settings. The adapter supplies platform evidence; description text or ordinary references alone are insufficient.
+Before delivery of tracked changes, verify every invariant below using adapter-level native evidence (description text or ordinary mentions alone are insufficient):
 
-- Verified: proceed with the applicable gate.
-- Pending synchronization: perform bounded readback retries or cross-check authoritative native evidence; do not blindly repeat writes.
-- Confirmed mismatch: reconcile if authorized and read back again.
-- Unknown/unavailable: distinguish unverified state from a confirmed unsupported capability. Continue otherwise authorized coding, but do not deliver until linkage and completion are verified.
+- The complete set of native closing targets matches the approved implementation set, excluding coordinating parents and release tasks.
+- Every member has no competing active change request, no unintended closing target, and valid target-branch and auto-completion settings.
+- Linkage is rechecked after any edit to description, target branch or completion settings.
+
+Handle readback outcomes as follows:
+
+- **Verified**: proceed with the applicable gate.
+- **Pending synchronization**: perform bounded readback retries or cross-check authoritative native evidence; do not blindly repeat writes.
+- **Confirmed mismatch**: reconcile if authorized and read back again; missing or extra targets block delivery.
+- **Unknown or unavailable**: distinguish unverified state from a confirmed unsupported capability. Continue otherwise authorized coding, but do not deliver until linkage and completion are verified.
 
 ## Delivery
 

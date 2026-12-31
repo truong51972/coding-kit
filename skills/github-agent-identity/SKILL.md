@@ -33,7 +33,7 @@ Install copies the executable into ~/.local/bin/gha, without sudo or editing PAT
 gha setup soren --app-id 123456 --key /secure/app.pem --name "Soren the Coder"
 ```
 
-Use the actual App ID and key path. Omit options for interactive prompts; default display name is the App name. Setup verifies the key against GitHub and copies it into private per-profile storage under `$XDG_CONFIG_HOME/github-identity` (default ~/.config/github-identity). Setup never creates or edits agent instruction files. The caller must declare the identity in each new agent thread/task; the T3 dispatcher does so automatically. The App must be installed on each intended repository with appropriate permissions. App authentication cannot perform user-only operations. The local user is the trust boundary.
+Use the actual App ID and key path. Omit options for interactive prompts; default display name is the App name. Setup verifies the key against GitHub and copies it into private per-profile storage under `$XDG_CONFIG_HOME/github-identity` (default ~/.config/github-identity). Setup never creates or edits agent instruction files. The caller or orchestrator must declare the identity in each new agent thread/task (the legacy T3 dispatcher is deprecated). The App must be installed on each intended repository with appropriate permissions. App authentication cannot perform user-only operations. The local user is the trust boundary.
 
 ## Migrating from Devbox
 

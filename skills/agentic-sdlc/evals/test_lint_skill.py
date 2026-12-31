@@ -3,7 +3,16 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from lint_skill import REQUIRED_FILES, ROOT, SPECIALISTS, lint, lint_frontmatter, lint_inbound
+from lint_skill import (
+    REQUIRED_FILES,
+    ROOT,
+    SPECIALISTS,
+    lint,
+    lint_frontmatter,
+    lint_inbound,
+    lint_tree,
+    source_repo_root,
+)
 
 
 class FrontmatterTests(unittest.TestCase):
@@ -85,12 +94,15 @@ class StructureTests(unittest.TestCase):
         self.assertTrue(any("unresolved local link missing.md" in error for error in errors))
         self.assertTrue(any("unresolved heading deliver-change.md#absent" in error for error in errors))
 
-    def test_platform_syntax_in_generic_reference(self):
+    def test_platform_syntax_in_generic_reference_or_template(self):
         for syntax in ("gh pr ready", "glab mr list", "az boards work-item show",
                        "Closes #123", "Fixes owner/repo#456", "Projects v2"):
             with self.subTest(syntax=syntax):
                 self.write("references/shared.md", f"# Example\n\n{syntax}\n")
                 self.assertTrue(any("platform syntax" in error for error in lint(self.root)))
+        self.write("references/shared.md", "# Clean\n")
+        self.write("../agentic-sdlc-product-test/templates/finding.md", "# Finding\n\nCloses #123\n")
+        self.assertTrue(any("templates/finding.md:3: platform syntax" in error for error in lint(self.root)))
 
     def test_platform_syntax_allowed_in_adapter(self):
         self.write("adapters/github.md", "gh pr ready\nCloses #123\nProjects v2\n")
@@ -146,9 +158,34 @@ class StructureTests(unittest.TestCase):
         self.assertIn("Missing inbound link source README.md", lint_inbound(self.repo, self.root))
 
 
+    def test_source_checkout_versus_installed_skill_layout(self):
+        installed_root = self.repo / ".agents" / "skills" / "agentic-sdlc"
+        installed_root.mkdir(parents=True)
+        (installed_root / "SKILL.md").write_text(
+            "---\nname: agentic-sdlc\ndescription: Valid\n---\n", encoding="utf-8"
+        )
+        for suffix in SPECIALISTS:
+            name = f"agentic-sdlc-{suffix}"
+            p = installed_root.parent / name / "SKILL.md"
+            p.parent.mkdir(parents=True)
+            p.write_text(f"---\nname: {name}\ndescription: Valid\n---\n", encoding="utf-8")
+        for relative in REQUIRED_FILES:
+            p = installed_root / relative
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("# Valid heading\n", encoding="utf-8")
+        self.assertIsNone(source_repo_root(installed_root))
+        self.assertEqual(lint_tree(installed_root), [])
+
+        self.write_inbound(".github/scripts/ci_scope.py", "")
+        self.assertEqual(source_repo_root(self.root), self.repo.resolve())
+        self.assertTrue(any("Missing inbound link source" in err for err in lint_tree(self.root)))
+        self.valid_inbound_docs()
+        self.assertEqual(lint_tree(self.root), [])
+
+
 class CheckoutTests(unittest.TestCase):
     def test_real_tree(self):
-        self.assertEqual(lint(ROOT) + lint_inbound(ROOT.parents[1], ROOT), [])
+        self.assertEqual(lint_tree(ROOT), [])
 
 
 if __name__ == "__main__":
