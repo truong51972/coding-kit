@@ -10,13 +10,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[1]
 SPECIALISTS = (
     "backlog-create", "work-item-burn", "bug-create", "bug-fix",
-    "code-review", "product-test",
+    "code-review", "product-test", "release",
 )
 REQUIRED_FILES = (
     "references/shared.md", "references/record-item.md",
     "references/implement-work-item.md",
     "references/deliver-change.md",
-    "references/release-task.md",
     "adapters/github.md",
     "adapters/gitlab.md", "adapters/azure-devops.md",
     "evals/scenarios.md",

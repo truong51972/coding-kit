@@ -27,8 +27,8 @@ execution plan. Keep related behaviors, recovery paths and acceptance checks tog
 
 ## Check before writing
 
-Use a concise title without metadata prefixes. State what should change and why,
-including any agreed constraints or exclusions that affect acceptance. Leave
+Start the title with its [type prefix](../agentic-sdlc/references/record-item.md#title-and-type). State what should change and why,
+including any agreed constraints or exclusions that affect acceptance, planned migrations and breaking changes. Leave
 solution choices to implementation unless explicitly required. Follow required
 project templates. Otherwise use only headings that add clarity.
 
@@ -38,7 +38,7 @@ can suffice for a bug. Avoid repeating the same outcome under multiple headings.
 
 For example, a feature can be this short:
 
-> **Export filtered evaluation results**
+> **[FEATURE] Export filtered evaluation results**
 >
 > Project members need to analyze the current selection offline.
 >

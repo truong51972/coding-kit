@@ -7,12 +7,13 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 | Work item | Issue, Task, Epic or enabled type |
 | Planning view | Group/project work-item or issue board |
 | Priority | Configured field, label or ranking |
-| Release task | Coordinating issue or work item tracking the owner-selected target version (via configured field, milestone or scoped release label). Reuse across candidates and exclude from MR closing patterns. |
+| Release task | Coordinating issue or work item tracking the owner-selected target version (via configured field, milestone or scoped release label). Reuse across candidates. |
 | Lifecycle | Work-item status or mapped board labels |
 | Prerequisite / inverse | Is blocked by / Blocks |
 | Hierarchy | Parent / Child |
 | Change request | Merge request (MR) |
-| Completion | Successful completion status and closed state as mapped |
+| Bug found while testing an item | Linked or child item, as the type allows |
+| Completion | Done, set by the owner; closed state as mapped |
 
 - Status/hierarchy capabilities vary by version, tier and type. Where native statuses are unavailable, use approved mutually exclusive board labels; lists can also represent assignees, milestones or iterations. Open/closed alone is insufficient.
 - If A requires B, A is blocked by B. Native blocking links require Premium/Ultimate; Relates to, mentions and checklists are not blockers. Without supported structured alternatives, confirm prerequisites with the owner. A disappearing blocked icon does not prove completion.
@@ -22,9 +23,9 @@ Discover instance version/tier (GitLab.com or Self-Managed), group/project, boar
 
 Draft/ready operations use the native MR draft status; follow the shared [implementation procedure](../references/implement-work-item.md).
 
-Associate the implementation item or every member of an authorized group using the platform's closing pattern (e.g. `Closes #N` or a qualified reference). Verify the native closing association, no competing active MR, default-branch target and enabled auto-close; inspect description and commits for unintended closing targets. Self-Managed patterns may differ. Plain related references do not satisfy the contract. Verify actual closure and mapped board status after merge.
+Reference every item with `Related to #N` or a qualified reference in the MR description. The default closing pattern covers forms of close, fix, resolve and also implement, in descriptions and commit messages. Self-Managed patterns may differ. Items added through the MR's Work items widget or the API can close on merge without a pattern. Check that the merge request widget lists no item to close, and read the items again after merge.
 
-Follow [linkage verification](../references/deliver-change.md#linkage-verification) for pending or unverified readback.
+Follow [reference verification](../references/deliver-change.md#reference-verification). A prerequisite is satisfied by its mapped status, not by a disappearing blocked icon.
 
 ## References
 

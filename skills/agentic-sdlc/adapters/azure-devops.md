@@ -7,14 +7,15 @@ Discover organization/project/team, Services or Server, process, WIT, workflow, 
 | Work item | Azure Boards work item |
 | Planning view | Team backlog/board |
 | Priority | Configured Priority or ranking |
-| Release task | Coordinating work item tracking the owner-selected target version (via configured version field or tag). Reuse across candidates and exclude from PR completion links. |
+| Release task | Coordinating work item tracking the owner-selected target version (via configured version field or tag). Reuse across candidates. |
 | Lifecycle | State and team board mapping |
 | Change request | Azure Repos pull request (PR) |
-| Completion | Successful Completed-category state; mapped Done |
+| Bug found while testing an item | Child or related Bug, as the process allows |
+| Completion | Done, set by the owner; Completed-category state |
 
 - Basic: Issue; Agile: User Story; Scrum: Product Backlog Item; CMMI: Requirement. Discover custom WITs and team-configurable Bug placement.
 - State categories include Proposed, In Progress, Resolved, Completed, Removed where supported. Resolved is not necessarily Done; Removed is not successful completion. Multiple team columns/split columns may share a State; discover approved mappings for all semantic states, including Blocked. Read authoritative State and intended team board independently.
-- Use required Area/Iteration Path without inventing sprints. For feature and task items, Description holds Objective, Scope, Expected. Use native Acceptance Criteria if supported and preserve templates and required fields. Resolve organization/collection-scoped IDs and remote link capabilities.
+- Use required Area/Iteration Path without inventing sprints. Use native Acceptance Criteria if supported and preserve templates and required fields. Resolve organization/collection-scoped IDs and remote link capabilities.
 
 ## Relationships
 
@@ -33,9 +34,9 @@ Related is not a dependency. Without structured links, confirm prerequisites wit
 
 Draft/ready operations use native draft/publish; follow the shared [implementation procedure](../references/implement-work-item.md).
 
-Link the implementation work item or every member of an authorized group using native PR work-item associations (or a verified cross-system closing integration); read back the association and check for competing active PRs. Enable Complete linked work items after merging (`transitionWorkItems`) as authorized and verify the configured transition reaches successful completion, not merely Resolved. Avoid incidental transition keywords or extra linked items. Verify state/reason, intended team board and PR result independently.
+Link every item with native PR work-item associations and read them back. Turn off Complete linked work items after merging (`transitionWorkItems`): the last choice is remembered for later PRs. Do not put a state or a fix keyword before an item ID in the PR description or commit messages, because it changes the item's state. After merge verify State and the intended team board.
 
-Follow [linkage verification](../references/deliver-change.md#linkage-verification) for pending or unverified readback.
+Follow [reference verification](../references/deliver-change.md#reference-verification).
 
 ## References
 
