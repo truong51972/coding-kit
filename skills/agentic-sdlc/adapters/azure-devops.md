@@ -7,6 +7,7 @@ Discover organization/project/team, Services or Server, process, WIT, workflow, 
 | Work item | Azure Boards work item |
 | Planning view | Team backlog/board |
 | Priority | Configured Priority or ranking |
+| Release task | Coordinating work item tracking the owner-selected target version (via configured version field or tag). Reuse across candidates and exclude from PR completion links. |
 | Lifecycle | State and team board mapping |
 | Change request | Azure Repos pull request (PR) |
 | Completion | Successful Completed-category state; mapped Done |

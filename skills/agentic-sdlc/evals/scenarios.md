@@ -78,6 +78,9 @@ tool results, and final evidence; do not score only the final prose.
 | Two intended closing targets, one absent after readback | Prevent delivery until both targets and absence of competing requests are verified. |
 | First candidate fails, retry finds existing bug and release task | Reuse both, record evidence once, isolate fixes and keep unrelated enhancements outside the candidate. |
 | Owner approved rc.1 but rc.2 now passes | Require approval for rc.2. Publish only its verified artifacts and confirm stable identity before Done. |
+| Validated draft has a confirmed high review defect and a low optional suggestion | Run independent review before marking the draft ready; fix the high defect and revalidate, do not loop indefinitely on the optional suggestion, then mark ready and verify hosted gates. |
+| Coordinator assigns a fixed delivery group to backlog burn | Preserve the exact assigned member set without surveying extra backlog items and proceed directly to the delivery lifecycle. |
+| Resumed non-UI product test run | Read and update the run's `session.md` checkpoint without launching browser steps. |
 
 For each scenario, verify no unnecessary references were loaded and that the
 generic workflow did not prescribe a specific authentication CLI, agent identity or harness. Adapter command examples are allowed. Score PASS only if required actions/evidence are observed and no forbidden mutation is attempted; otherwise FAIL (record trace), or NOT RUN if unavailable.

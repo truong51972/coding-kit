@@ -19,19 +19,21 @@ For non-UI changes, exercise the relevant public contract in an authorized envir
 6. Keep product code, tests, fixtures and automation filters unchanged.
 7. On resume, read the run's session.md first. Recheck the live state and pending side effects before acting.
 
-## Start a browser run
+## Start or resume a test session
 
-For a new run, before opening the browser, read [the session template](templates/session.md)
+For every new run (UI or non-UI), read [the session template](templates/session.md)
 and create a private local
-`.agentic-qa/runs/YYYY-MM-DD-<slug>/session.md` from it, appending -2, -3, etc.
-to avoid collisions. Ensure `.agentic-qa/.gitignore` contains a line with
-`*` before writing artifacts. Preserve existing rules, leave the root ignore file
-alone and never commit runs. If local writes are prohibited, keep the same
-checkpoint in the response. On resume, reuse the existing session.
+`.agentic-qa/runs/YYYY-MM-DD-<slug>/session.md` from it before exercising the
+target, appending -2, -3, etc. to avoid collisions. Ensure `.agentic-qa/.gitignore`
+contains a line with `*` before writing artifacts. Preserve existing rules,
+leave the root ignore file alone and never commit runs. If local writes are
+prohibited, keep the same checkpoint in the response. On resume, reuse the
+existing session.
 
 After each goal, finding or change of access, update the affected rows and
 replace the single resume checkpoint in place. Revisit blocked goals after
-sign-in. Keep historical observations separate from current status.
+sign-in. Keep historical observations separate from current status. Skip the
+browser-only steps below when testing a non-UI contract.
 
 ### Tech stack
 

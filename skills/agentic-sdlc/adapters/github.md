@@ -18,8 +18,20 @@ Discover repository, Projects v2 board, field IDs/options and automation.
 
 Set Issue Type and relationships on the issue. Set Priority and any required project metadata on the intended Project item. Verify enabled options and relationship direction before writing, then read back each change. Keep this metadata in native fields. If a write is unavailable, report the specific field or relationship that still needs an update.
 
+### Native API primitives
+
+Route repository-scoped commands through the session's declared repository CLI wrapper when configured, and Projects v2 commands through the authorized Project CLI; never fall back to unauthorized personal credentials when an agent identity is declared. Where `gh issue` flags do not expose native fields, use GraphQL or REST directly:
+
+| Capability | Native GraphQL / REST primitive |
+| --- | --- |
+| Issue Type | GraphQL `Issue.issueType` and `updateIssueIssueType` (or REST issue `type`) |
+| Parent / Sub-issues | GraphQL `Issue.parent`, `Issue.subIssues`, `addSubIssue` and `removeSubIssue` |
+| Blocked by / Blocking | REST `/repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by` or GraphQL `Issue.blockedBy` / `Issue.blocking` |
+| Project fields | `gh project item-list` / `gh project item-edit` or GraphQL `updateProjectV2ItemFieldValue` |
+| Closing associations | GraphQL `PullRequest.closingIssuesReferences` and `Repository.defaultBranchRef` / auto-close settings |
+
 ## Change linkage
 
-Draft/ready operations: `gh pr create --draft` and `gh pr ready` are example native commands, not required tooling. Follow the shared [implementation procedure](../references/implement-work-item.md).
+Draft/ready operations: use `<gh-cmd> pr create --draft` and `<gh-cmd> pr ready` (via the active identity wrapper when declared, otherwise native `gh`), or equivalent platform API calls. Follow the shared [implementation procedure](../references/implement-work-item.md).
 
 Link every approved implementation issue through Development or repeat a supported closing keyword per issue in the PR description (`Closes #N`, or `Closes owner/repo#N` across repositories). Read actual closing associations (e.g. `closingIssuesReferences` and Development), competing active PRs, target default branch and repository auto-close setting. `Refs #N` and ordinary mentions are not sufficient. Follow [linkage verification](../references/deliver-change.md#linkage-verification); do not retarget or change settings without authorization. After merge, verify issue closure as completed and Projects status separately; prefer built-in closed-item automation. Native Blocked by relationships must target issues closed as completed for automatic recovery.

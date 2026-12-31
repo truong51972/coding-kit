@@ -123,12 +123,38 @@ def lint_inbound(repo: Path, root: Path) -> list[str]:
     return errors
 
 
+def source_repo_root(root: Path) -> Path | None:
+    """Return the coding-kit repository root when running inside the source checkout."""
+    resolved = root.resolve()
+    if len(resolved.parents) < 2 or resolved.parent.name != "skills":
+        return None
+    candidate = resolved.parents[1]
+    if (candidate / ".github" / "scripts" / "ci_scope.py").is_file():
+        return candidate
+    return None
+
+
 def lint(root: Path) -> list[str]:
     family = [root, *(root.with_name(f"{root.name}-{name}") for name in SPECIALISTS)]
     errors = []
     for skill in family:
         errors.extend(lint_skill(skill, family))
     return errors
+
+
+def lint_tree(root: Path) -> list[str]:
+    repo = source_repo_root(root)
+    return lint(root) + (lint_inbound(repo, root) if repo is not None else [])
+
+
+def generic_docs(root: Path) -> list[Path]:
+    readme = (root / "README.md").resolve()
+    exempt_dirs = tuple((root / name).resolve() for name in ("adapters", "evals"))
+    return [
+        doc for doc in sorted(root.rglob("*.md"))
+        if doc.resolve() != readme
+        and not any(doc.resolve().is_relative_to(exempt) for exempt in exempt_dirs)
+    ]
 
 
 def lint_skill(root: Path, family: list[Path]) -> list[str]:
@@ -139,7 +165,7 @@ def lint_skill(root: Path, family: list[Path]) -> list[str]:
     for relative in REQUIRED_FILES if root == family[0] else ():
         if not (root / relative).is_file():
             errors.append(f"Missing {relative}")
-    for doc in [entry, *sorted((root / "references").rglob("*.md"))]:
+    for doc in generic_docs(root):
         for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
             match = PLATFORM_SYNTAX.search(line)
             if match:
@@ -155,7 +181,7 @@ def lint_skill(root: Path, family: list[Path]) -> list[str]:
 
 
 if __name__ == "__main__":
-    issues = lint(ROOT) + lint_inbound(ROOT.parents[1], ROOT)
+    issues = lint_tree(ROOT)
     if issues:
         print("\n".join(issues), file=sys.stderr)
         sys.exit(1)
