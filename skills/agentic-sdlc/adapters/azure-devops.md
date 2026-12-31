@@ -27,7 +27,7 @@ Direction relative to current item:
 | Parent | Parent | System.LinkTypes.Hierarchy-Reverse |
 | Child | Child | System.LinkTypes.Hierarchy-Forward |
 
-Related is not a dependency. Without required structured links or eligibility mapping, automatic dependency recovery is unavailable.
+Related is not a dependency. Without structured links, confirm prerequisites with the owner.
 
 ## Change linkage
 

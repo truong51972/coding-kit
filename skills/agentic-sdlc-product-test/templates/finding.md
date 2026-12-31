@@ -3,7 +3,7 @@
 Use one entry per independently fixable symptom. For example, a missing
 start action and an obstructed editor after starting can be fixed separately.
 
-- Goal, environment, build, role, viewport and relevant starting state
+- Goal, environment, build, role, client or surface (viewport for UI) and relevant starting state
 - Minimal user steps and actual outcome, including the first failure and recovery
 - Expected outcome and basis, user impact and any workaround
 - Evidence — sanitized observation or capture, occurrences / attempts, measured
