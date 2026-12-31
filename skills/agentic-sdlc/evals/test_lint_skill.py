@@ -130,9 +130,6 @@ class StructureTests(unittest.TestCase):
 
     def valid_inbound_docs(self):
         self.write_inbound("README.md", "[Skill](skills/agentic-sdlc/SKILL.md)\n")
-        self.write_inbound("t3-workflow/work-item-dispatcher/README.md",
-                           "[Skill](../../skills/agentic-sdlc/SKILL.md)\n"
-                           "[GitHub mapping](../../skills/agentic-sdlc/adapters/github.md)\n")
 
     def test_inbound_valid_and_unrelated_links_ignored(self):
         self.valid_inbound_docs()
@@ -150,9 +147,8 @@ class StructureTests(unittest.TestCase):
 
     def test_required_inbound_link_and_source(self):
         self.valid_inbound_docs()
-        self.write_inbound("t3-workflow/work-item-dispatcher/README.md",
-                           "[Skill](../../skills/agentic-sdlc/SKILL.md)\n")
-        self.assertTrue(any("missing inbound link to adapters/github.md" in error
+        self.write_inbound("README.md", "[Mapping](skills/agentic-sdlc/adapters/github.md)\n")
+        self.assertTrue(any("missing inbound link to SKILL.md" in error
                             for error in lint_inbound(self.repo, self.root)))
         (self.repo / "README.md").unlink()
         self.assertIn("Missing inbound link source README.md", lint_inbound(self.repo, self.root))

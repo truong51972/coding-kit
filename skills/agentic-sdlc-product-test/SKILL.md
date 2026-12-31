@@ -37,7 +37,7 @@ browser-only steps below when testing a non-UI contract.
 
 ### Tech stack
 
-- Web: Playwright CLI (`playwright` skill)
+- Web: Playwright CLI (`playwright-cli` or `playwright` skill). Direct its output to the current run's `.agentic-qa/` directory.
 
 ### Authentication
 

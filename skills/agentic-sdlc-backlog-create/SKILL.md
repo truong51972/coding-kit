@@ -19,11 +19,11 @@ the affected item. Continue independent work.
 - **Feature** — Start here for a new capability. A short user story can express who needs what and why. A small feature can go straight to one change request.
 - **Task** — Track a distinct, independently verifiable deliverable. Link its parent when applicable and state only the outcome and constraints specific to this task.
 - **Bug** — Use [bug create](../agentic-sdlc-bug-create/SKILL.md) for distinct defects.
-- **Epic or coordinating parent** — Group multiple deliverables around a shared outcome. State how to judge overall success. Track children through hierarchy and keep the parent out of implementation dispatch.
+- **Epic or coordinating parent** — Group multiple deliverables around a shared outcome. State how to judge overall success. Track children through hierarchy and never implement the parent directly.
 
 Split only when parts need independent delivery or acceptance. Keep technical
 steps such as adding an endpoint, wiring a view and testing it in the agent's
-execution plan. Keep related behaviors, recovery paths and acceptance checks together when they serve the same user outcome. Group enhancements around the experience they improve. Leave delivery grouping to [backlog burn](../agentic-sdlc-backlog-burn/SKILL.md). Record real prerequisites and prioritize by impact and urgency.
+execution plan. Keep related behaviors, recovery paths and acceptance checks together when they serve the same user outcome. Group enhancements around the experience they improve. Leave delivery grouping to [work item burn](../agentic-sdlc-work-item-burn/SKILL.md). Record real prerequisites and prioritize by impact and urgency.
 
 ## Check before writing
 

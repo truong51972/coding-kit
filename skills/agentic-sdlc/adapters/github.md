@@ -26,12 +26,12 @@ Route repository-scoped commands through the session's declared repository CLI w
 | --- | --- |
 | Issue Type | GraphQL `Issue.issueType` and `updateIssueIssueType` (or REST issue `type`) |
 | Parent / Sub-issues | GraphQL `Issue.parent`, `Issue.subIssues`, `addSubIssue` and `removeSubIssue` |
-| Blocked by / Blocking | REST `/repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by` or GraphQL `Issue.blockedBy` / `Issue.blocking` |
+| Blocked by / Blocking | REST `/repos/{owner}/{repo}/issues/{issue_number}/dependencies/blocked_by` (POST body `issue_id` is the integer database ID, not the issue number) or GraphQL `Issue.blockedBy` / `Issue.blocking` with `addBlockedBy` / `removeBlockedBy` |
 | Project fields | `gh project item-list` / `gh project item-edit` or GraphQL `updateProjectV2ItemFieldValue` |
-| Closing associations | GraphQL `PullRequest.closingIssuesReferences` and `Repository.defaultBranchRef` / auto-close settings |
+| Closing associations | GraphQL `PullRequest.closingIssuesReferences`; default branch from `Repository.defaultBranchRef`. The repository auto-close setting has no documented API field: confirm it from an earlier merged PR that closed its linked issue, or from the owner. Verify actual closure after merge |
 
 ## Change linkage
 
 Draft/ready operations: use `<gh-cmd> pr create --draft` and `<gh-cmd> pr ready` (via the active identity wrapper when declared, otherwise native `gh`), or equivalent platform API calls. Follow the shared [implementation procedure](../references/implement-work-item.md).
 
-Link every approved implementation issue through Development or repeat a supported closing keyword per issue in the PR description (`Closes #N`, or `Closes owner/repo#N` across repositories). Read actual closing associations (e.g. `closingIssuesReferences` and Development), competing active PRs, target default branch and repository auto-close setting. `Refs #N` and ordinary mentions are not sufficient. Follow [linkage verification](../references/deliver-change.md#linkage-verification); do not retarget or change settings without authorization. After merge, verify issue closure as completed and Projects status separately; prefer built-in closed-item automation. Native Blocked by relationships must target issues closed as completed for automatic recovery.
+Link every approved implementation issue through Development or repeat a supported closing keyword per issue in the PR description (`Closes #N`, or `Closes owner/repo#N` across repositories). Read actual closing associations (e.g. `closingIssuesReferences` and Development), competing active PRs and target default branch. `Refs #N` and ordinary mentions are not sufficient. Follow [linkage verification](../references/deliver-change.md#linkage-verification); do not retarget or change settings without authorization. After merge, verify issue closure as completed and Projects status separately; prefer built-in closed-item automation. A Blocked by prerequisite is satisfied only when its issue is closed as completed.

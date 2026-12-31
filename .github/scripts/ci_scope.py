@@ -18,7 +18,7 @@ def select(paths):
             selected.add("identity")
         if path.startswith("t3-workflow/"):
             selected.add("t3")
-        if path in ("README.md", "t3-workflow/work-item-dispatcher/README.md") or path.startswith(
+        if path == "README.md" or path.startswith(
             ("skills/agentic-sdlc/", "skills/agentic-sdlc-")
         ):
             selected.add("sdlc")

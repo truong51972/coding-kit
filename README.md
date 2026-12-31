@@ -121,7 +121,7 @@ coding-kit/
 └── skills/
     ├── agentic-sdlc/
     ├── agentic-sdlc-backlog-create/
-    ├── agentic-sdlc-backlog-burn/
+    ├── agentic-sdlc-work-item-burn/
     ├── agentic-sdlc-bug-create/
     ├── agentic-sdlc-bug-fix/
     ├── agentic-sdlc-code-review/
@@ -136,7 +136,7 @@ Each `skills/<name>/SKILL.md` defines the skill's entry point. There is **no rep
 
 ## Contributing and local development
 
-CI uses one `verify` job with a shared checkout and Python 3.12 / Node.js 22 setup only when needed. Pull requests and pushes to `main` always evaluate changed paths; only affected check groups run. Root README changes run Context Management and Agentic SDLC; dispatcher README changes run T3 and Agentic SDLC. CI configuration or routing-script changes, manual dispatch, and unavailable change ranges run all groups. Superseded PR runs are canceled; main pushes are not canceled by other pushes. GHA still supports Python 3.10+ at runtime, but hosted tests now use 3.12.
+CI uses one `verify` job with a shared checkout and Python 3.12 / Node.js 22 setup only when needed. Pull requests and pushes to `main` always evaluate changed paths; only affected check groups run. Root README changes run Context Management and Agentic SDLC. CI configuration or routing-script changes, manual dispatch, and unavailable change ranges run all groups. Superseded PR runs are canceled; main pushes are not canceled by other pushes. GHA still supports Python 3.10+ at runtime, but hosted tests now use 3.12.
 
 ```sh
 git clone https://github.com/truong51972/coding-kit.git
@@ -160,6 +160,6 @@ python3 skills/agentic-sdlc/evals/lint_skill.py
 python3 -m unittest discover -s skills/agentic-sdlc/evals -p 'test_*.py' -v
 ```
 
-The hosted skill gate runs static lint only; validator fixture tests are local development checks. Neither executes agent behavior. The link check covers simple inline relative Markdown links (including quoted titles), unique ATX heading anchors outside fenced code, and inbound links from this README and the dispatcher README to the skill. Reference-style links, duplicate heading suffixes and full GitHub slugging are not supported; this is not a repository-wide Markdown validator.
+The hosted skill gate runs static lint and the validator's unit tests. Neither executes agent behavior. The link check covers simple inline relative Markdown links (including quoted titles), unique ATX heading anchors outside fenced code, and inbound links from this README to the skill. Reference-style links, duplicate heading suffixes and full GitHub slugging are not supported; this is not a repository-wide Markdown validator.
 
 For prompt authoring, see [`system-prompt-builder`](skills/system-prompt-builder/README.md) and its [linter](skills/system-prompt-builder/scripts/README.md). For skill validation, inspect each `SKILL.md` frontmatter and follow the relevant skill-specific tests. Keep the package's portable install flow in the upstream `skills` CLI rather than adding another installer here.

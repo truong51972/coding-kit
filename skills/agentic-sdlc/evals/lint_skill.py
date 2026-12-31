@@ -1,4 +1,6 @@
 """Static skill checks; PyYAML is a development-only dependency."""
+from __future__ import annotations
+
 from pathlib import Path
 import re
 import sys
@@ -7,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
 SPECIALISTS = (
-    "backlog-create", "backlog-burn", "bug-create", "bug-fix",
+    "backlog-create", "work-item-burn", "bug-create", "bug-fix",
     "code-review", "product-test",
 )
 REQUIRED_FILES = (
@@ -62,9 +64,6 @@ INLINE_LINK = re.compile(
 )
 INBOUND_DOCS = {
     "README.md": ("SKILL.md",),
-    "t3-workflow/work-item-dispatcher/README.md": (
-        "SKILL.md", "adapters/github.md",
-    ),
 }
 
 
@@ -170,7 +169,7 @@ def lint_skill(root: Path, family: list[Path]) -> list[str]:
             match = PLATFORM_SYNTAX.search(line)
             if match:
                 errors.append(
-                    f"{doc.relative_to(root)}:{number}: platform syntax {match.group()!r}; "
+                    f"{doc.relative_to(root).as_posix()}:{number}: platform syntax {match.group()!r}; "
                     "move platform-specific operations to an adapter"
                 )
     for doc in sorted(root.rglob("*.md")):

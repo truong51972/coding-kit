@@ -10,7 +10,7 @@ Before delivery of tracked changes, verify every invariant below using adapter-l
 
 - The complete set of native closing targets matches the approved implementation set, excluding coordinating parents and release tasks.
 - Every member has no competing active change request, no unintended closing target, and valid target-branch and auto-completion settings.
-- Linkage is rechecked after any edit to description, target branch or completion settings.
+- Linkage is rechecked after any change affecting it, including commits, description, manual links, target branch, merge method or message, and completion settings.
 
 Handle readback outcomes as follows:
 
