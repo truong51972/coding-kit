@@ -1,3 +1,7 @@
+/**
+ * @deprecated `t3-workflow/work-item-dispatcher` is outdated, unmaintained, and no longer used.
+ * Coordinate delivery directly with the `agentic-sdlc` skill family instead.
+ */
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { realpath, lstat, readFile, writeFile, rename, unlink, mkdir, readdir } from "node:fs/promises";

@@ -1,6 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "T3 repository workflow configuration",
+  "title": "T3 repository workflow configuration (Deprecated)",
+  "description": "Deprecated: t3-workflow/work-item-dispatcher is outdated and no longer used. Use the agentic-sdlc skill family directly instead.",
+  "deprecated": true,
   "type": "object",
   "additionalProperties": false,
   "properties": {

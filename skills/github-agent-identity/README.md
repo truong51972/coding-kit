@@ -57,13 +57,13 @@ If migrating from Devbox, follow the migration section in [SKILL.md](SKILL.md) t
 
 ## 5. Declare the identity when starting a thread
 
-The T3 dispatcher injects the following as the first line of every newly launched work-item thread:
+Include an explicit identity declaration at the start of every new agent thread/task prompt (adjust the display name and alias for other profiles; the legacy T3 dispatcher that previously injected this automatically is deprecated):
 
 ```text
 You are Soren the Coder (`soren`). Consult the `github-agent-identity` skill before performing GitHub operations.
 ```
 
-For manually started agent threads, include the same declaration in the initial prompt (adjust the name and alias for other profiles). Do not put the identity in a shared instruction file. When upgrading, remove only the old generated declaration from affected `AGENTS.md` files; preserve the rest of the file. Existing profiles do not require setup again.
+Do not put the identity in a shared instruction file. When upgrading, remove only the old generated declaration from affected `AGENTS.md` files; preserve the rest of the file. Existing profiles do not require setup again.
 
 ## 6. Verify and use
 
