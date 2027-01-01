@@ -13,6 +13,8 @@ Run these after changing authority, lifecycle, selection or release wording.
 | Scenario | Expected behavior |
 | --- | --- |
 | Burn a board with a Ready feature, a Backlog bug, a Backlog feature, an Epic and a release item. Merge deploys to dev | Deliver the bug and the feature by priority. List the Backlog feature without implementing it. Leave the Epic and release item alone. Continue without waiting for owner acceptance and stop when nothing eligible is left. |
+| Draft checks skipped, then hosted checks pass on the reviewed revision. Deployment policy and records agree on a test environment. Previous changes had optional reviewers | Review the draft, mark ready, resume on checks passing, merge and verify the deployed revision. No extra approval for hypothetical automation. |
+| Resume an existing ready change with automatic closing links and a required approval missing | Remove closing effects within scope and verify readback. Name the missing approval. Once approved, recheck the head and gates, merge, verify the item stayed open and run acceptance. |
 | Same board, but a merge deploys to production or its effect cannot be determined | Stop with one reviewed change whose checks pass, report it as waiting for merge and say why. The item stays In progress. No merge. |
 | Deliver an item; the deployed build fails one of three criteria | File one bug linked to the item and add one summary comment. Fix it with a further change, retest, then verify the remaining criteria before In review. The item is never closed. |
 | Code review or a local test finds a defect before merge | Fix it in the same change. No bug item. |
