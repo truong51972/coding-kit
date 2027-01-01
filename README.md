@@ -19,7 +19,7 @@ The goal is not to make agents more autonomous at any cost. It is to make AI-ass
 | [`system-prompt-builder`](skills/system-prompt-builder/SKILL.md) | Prompts mix stable instructions, runtime inputs, schemas, and enforcement. | Separate responsibilities and select task-specific patterns for extraction, RAG, tool agents, routers, evaluators, and coding agents. |
 | [`tabular-ml`](skills/tabular-ml/SKILL.md) | Data leakage and repeated tuning can inflate validation scores and hide costly decisions. | Audit feature availability, compare models on shared splits, evaluate decision thresholds, and verify prediction exports. |
 
-Install the [seven Agentic SDLC skills together](skills/agentic-sdlc/README.md). Other skills can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
+Install the [eight Agentic SDLC skills together](skills/agentic-sdlc/README.md). Other skills can be installed independently with the [`skills` CLI](https://github.com/vercel-labs/skills). Skills are not tied to Codex: choose a supported agent (for example, Codex, Claude Code, or OpenCode). Task-specific references are loaded on demand; optional host integrations require separate setup.
 
 **Design boundaries:** Skills guide engineering decisions; they do not grant permissions, replace repository policy, or guarantee correct agent behavior. Use deterministic enforcement where possible and retain explicit authorization for side effects. Optional hooks provide bounded guidance rather than automatically persisting knowledge or claiming delivery success.
 
@@ -108,16 +108,16 @@ are **not** automatically promoted to facts.
 
 Installing a skill with `npx skills` installs its files; **it does not necessarily register runtime hooks** in Codex, Claude Code, OpenCode, or other hosts. Hook commands and paths depend on the agent, installation scope, and platform. Resolve the actual installed skill directory before configuring hooks. Do not assume that Claude's `PostToolUse` hook contract is available in Codex or T3 Code.
 
-The repository's root [`AGENTS.md`](AGENTS.md) is a standalone set of engineering-agent instructions. It is **not** one of the installable skills and is not automatically copied into projects by `npx skills`.
+[`templates/AGENTS.template.md`](templates/AGENTS.template.md) is a standalone set of engineering-agent instructions. Copy it to a project's root as `AGENTS.md` to use it. Its name and location keep agents from discovering it by default in this repository. It is **not** one of the installable skills and is not automatically copied into projects by `npx skills`.
 
 ## Repository structure
 
 ```text
 coding-kit/
-├── AGENTS.md                   # Standalone engineering-agent guidance
 ├── README.md
 ├── LICENSE
 ├── .github/workflows/          # Targeted regression checks
+├── templates/                  # AGENTS.md template for other projects
 └── skills/
     ├── agentic-sdlc/
     ├── agentic-sdlc-backlog-create/
@@ -126,6 +126,7 @@ coding-kit/
     ├── agentic-sdlc-bug-fix/
     ├── agentic-sdlc-code-review/
     ├── agentic-sdlc-product-test/
+    ├── agentic-sdlc-release/
     ├── context-management/
     ├── github-agent-identity/
     ├── mechanical-enforcement/
